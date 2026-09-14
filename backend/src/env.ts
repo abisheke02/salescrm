@@ -40,6 +40,11 @@ export function loadEnv(file = join(here, '..', '.env')): void {
       value = value.slice(1, -1);
     }
 
+    // An empty value in .env means "not set", so it is skipped rather than
+    // written as ''. An empty string is not nullish, and it would silently
+    // defeat every `process.env.X ?? default` downstream.
+    if (value === '') continue;
+
     if (process.env[key] === undefined || process.env[key] === '') {
       process.env[key] = value;
     }

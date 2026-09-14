@@ -15,7 +15,9 @@
  *   - Errors are normalized to ApiError so components handle one contract.
  */
 
-import { mockServer, flatten, setActor, getActor } from '../mocks/server';
+import { mockServer, flatten, setActor } from '../mocks/server';
+import { request, toRecord, type ServerRecord } from './http';
+import * as realSession from './session';
 import type {
   ApiError,
   AuditEntry,
@@ -49,6 +51,14 @@ import type {
   User,
 } from '../types';
 
+/**
+ * Entities, records, users and record history now run against the REAL backend.
+ *
+ * Forms, broadcasts, integrations, the website-capture console, public form
+ * submission and CSV import/export have no backend yet and still use the
+ * in-memory mock. USE_MOCK marks exactly those, so the boundary is visible
+ * rather than a surprise.
+ */
 const USE_MOCK = true;
 
 const schemaCache = new Map<string, EntityConfig>();
@@ -71,14 +81,16 @@ export function errorMessage(error: unknown): string {
 }
 
 export const api = {
+  // --- LIVE ---------------------------------------------------------------
+
   listEntities(): Promise<EntityConfig[]> {
-    return USE_MOCK ? mockServer.listEntities() : notImplemented();
+    return request<EntityConfig[]>('/entities');
   },
 
   async getSchema(entityKey: string): Promise<EntityConfig> {
     const cached = schemaCache.get(entityKey);
     if (cached) return cached;
-    const schema = USE_MOCK ? await mockServer.getSchema(entityKey) : notImplemented();
+    const schema = await request<EntityConfig>(`/${entityKey}/schema`);
     schemaCache.set(entityKey, schema);
     return schema;
   },
@@ -87,24 +99,40 @@ export const api = {
     return USE_MOCK ? mockServer.getPublicSchema(entityKey) : notImplemented();
   },
 
-  list(entityKey: string, query?: ListQuery): Promise<Paginated<CrmRecord>> {
-    return USE_MOCK ? mockServer.list(entityKey, query) : notImplemented();
+  async list(entityKey: string, query: ListQuery = {}): Promise<Paginated<CrmRecord>> {
+    const page = await request<Paginated<ServerRecord>>(`/${entityKey}`, {
+      query: {
+        search: query.search,
+        status: query.status,
+        source: query.source,
+        owner_id: query.owner_id,
+        sort: query.sortField,
+        direction: query.sortDirection,
+        page: query.page,
+        pageSize: query.pageSize,
+      },
+    });
+    return { ...page, rows: page.rows.map(toRecord) };
   },
 
-  get(entityKey: string, id: string): Promise<CrmRecord> {
-    return USE_MOCK ? mockServer.get(entityKey, id) : notImplemented();
+  async get(entityKey: string, id: string): Promise<CrmRecord> {
+    return toRecord(await request<ServerRecord>(`/${entityKey}/${id}`));
   },
 
-  create(entityKey: string, payload: RecordPayload): Promise<CrmRecord> {
-    return USE_MOCK ? mockServer.create(entityKey, payload) : notImplemented();
+  async create(entityKey: string, payload: RecordPayload): Promise<CrmRecord> {
+    return toRecord(
+      await request<ServerRecord>(`/${entityKey}`, { method: 'POST', body: payload }),
+    );
   },
 
-  update(entityKey: string, id: string, payload: RecordPayload): Promise<CrmRecord> {
-    return USE_MOCK ? mockServer.update(entityKey, id, payload) : notImplemented();
+  async update(entityKey: string, id: string, payload: RecordPayload): Promise<CrmRecord> {
+    return toRecord(
+      await request<ServerRecord>(`/${entityKey}/${id}`, { method: 'PATCH', body: payload }),
+    );
   },
 
   remove(entityKey: string, id: string): Promise<void> {
-    return USE_MOCK ? mockServer.remove(entityKey, id) : notImplemented();
+    return request<void>(`/${entityKey}/${id}`, { method: 'DELETE' });
   },
 
   submitPublic(entityKey: string, payload: RecordPayload): Promise<{ id: string }> {
@@ -143,12 +171,19 @@ export const api = {
   },
 
   listUsers(): Promise<User[]> {
-    return USE_MOCK ? mockServer.listUsers() : notImplemented();
+    return request<User[]>('/users');
   },
 
-  /** Pass a recordId for one record's history; the full log is admin/manager only. */
-  listAudit(recordId?: string): Promise<AuditEntry[]> {
-    return USE_MOCK ? mockServer.listAudit(recordId) : notImplemented();
+  /**
+   * One record's history, scoped by the server.
+   *
+   * MOCK: the admin page's full log has no live endpoint yet.
+   */
+  async listAudit(recordId?: string, entityKey?: string): Promise<AuditEntry[]> {
+    if (recordId && entityKey) {
+      return request<AuditEntry[]>(`/${entityKey}/${recordId}/history`);
+    }
+    return mockServer.listAudit(recordId);
   },
 
   // --- integrations --------------------------------------------------------
@@ -304,7 +339,18 @@ export const api = {
   },
 };
 
-/** Demo-only role switching. Replaced by real auth in Phase 1. */
-export const session = { setActor, getActor };
+/**
+ * The signed-in user, from the token the server issued.
+ *
+ * `setActor` survives only because the mock-backed pages keep their own idea of
+ * who is acting; it is kept in step at sign-in. It goes when those endpoints
+ * become real.
+ */
+export const session = {
+  getActor: realSession.getActor,
+  setActor,
+  isSignedIn: realSession.isSignedIn,
+  signOut: realSession.clearSession,
+};
 
 export { flatten };

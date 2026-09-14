@@ -6,6 +6,42 @@ Format: `## YYYY-MM-DD` → **Added** / **Changed** / **Fixed** / **Security**.
 
 ---
 
+## 2026-09-14 (stack live end to end: database, API, sign-in)
+
+### Added
+- **The frontend talks to the real backend.** Entities, schema, record CRUD,
+  users and record history go over HTTP; Vite proxies `/api` so the browser
+  stays on one origin. Modules with no backend yet stay on the mock and are
+  marked in `services/api.ts`.
+- **Real sign-in** (`LoginPage`, `services/session.ts`, `RequireAuth`). The
+  "Acting as" dropdown is gone - it let anyone pick admin from a menu.
+- `GET /api/users` (id, name, role, active only) and
+  `GET /api/:entity/:id/history`, scoped through `crud.get` so a record you
+  cannot see also has no readable history.
+- A user-owned PostgreSQL 17 cluster at `D:\pgdata`, port 5440, created with
+  `initdb` because the system servers' `postgres` password was unrecoverable.
+
+### Fixed - found by the first run against a real database
+- **Concurrent migrations collided.** Two migrators both saw `001_init.sql` as
+  pending; two app instances booting together would do the same. Now guarded by
+  a Postgres advisory lock, with `migrate.test.ts` running three at once.
+- **Parallel test files truncated each other's data** on the shared test
+  database, surfacing as foreign key violations. Test files now run one at a
+  time.
+- **No admin account existed.** The first admin was seeded only when the users
+  table was empty, and the demo seed ran first, so the system had a manager and
+  two agents but nobody who could delete a record or change an integration. The
+  rule is now "ensure an admin exists", and it refuses to silently promote a
+  non-admin who already holds the seed email. Regression test:
+  `seedAdmin.test.ts`.
+- `.env` values that are empty are now treated as unset, so `X || default`
+  fallbacks behave.
+
+### Tests
+229 passing across 12 files: 185 unit, 44 integration against real SQL.
+
+---
+
 ## 2026-09-14 (multi-user scenario, CSV import/export, UI pass)
 
 ### Added — working

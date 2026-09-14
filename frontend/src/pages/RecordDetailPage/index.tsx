@@ -51,7 +51,7 @@ export default function RecordDetailPage() {
         api.listUsers(),
         // Ask the server for THIS record's history only. Fetching the whole log
         // and filtering here would leak other people's records to the browser.
-        api.listAudit(id),
+        api.listAudit(id, entityKey),
       ]);
       setConfig(schema);
       setRecord(found);

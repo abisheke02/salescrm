@@ -56,11 +56,29 @@ export function createApp() {
  * something public.
  */
 export async function seedFirstAdmin(): Promise<void> {
-  const existing = await query<{ count: string }>('SELECT count(*)::text FROM users');
-  if (Number(existing.rows[0].count) > 0) return;
+  // The rule is "an admin must exist", not "the users table must be empty".
+  // Keying on an empty table meant any earlier seed - the demo users, an
+  // import - left the system with no admin at all.
+  const admins = await query<{ count: string }>(
+    `SELECT count(*)::text AS count FROM users WHERE role = 'admin'`,
+  );
+  if (Number(admins.rows[0].count) > 0) return;
 
-  const email = process.env.SEED_ADMIN_EMAIL ?? 'admin@example.in';
-  const password = process.env.ADMIN_PASSWORD ?? generatePassword();
+  const email = (process.env.SEED_ADMIN_EMAIL || 'admin@example.in').trim().toLowerCase();
+
+  // Never silently promote someone. If the seed address already belongs to a
+  // non-admin, stop and say so rather than rewriting their role or password.
+  const taken = await query<{ role: string }>('SELECT role FROM users WHERE email = $1', [
+    email,
+  ]);
+  if (taken.rows[0]) {
+    throw new Error(
+      `No admin exists, but ${email} is already used by a non-admin (${taken.rows[0].role}). ` +
+        'Set SEED_ADMIN_EMAIL to a different address.',
+    );
+  }
+
+  const password = process.env.ADMIN_PASSWORD || generatePassword();
   const generated = !process.env.ADMIN_PASSWORD;
 
   await query(
@@ -80,7 +98,7 @@ export async function seedFirstAdmin(): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const configDir = process.env.CONFIG_DIR ?? join(here, 'config');
+  const configDir = process.env.CONFIG_DIR || join(here, 'config');
   const registry = loadConfig(configDir);
   console.log(`config loaded: ${registry.entities.size} entities`);
 

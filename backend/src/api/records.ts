@@ -11,6 +11,7 @@
 
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { getEntity, listEntities } from '../config/index.js';
+import { query } from '../db/index.js';
 import { schemaForActor, type Actor } from '../middleware/rbac.js';
 import * as crud from '../services/crud.js';
 
@@ -36,6 +37,23 @@ recordsRouter.get('/entities', (req, res) => {
     .filter((c) => c.permissions.read.includes(actor.role))
     .map((c) => schemaForActor(c, actor));
   res.json(readable);
+});
+
+/**
+ * Users, for owner dropdowns and for showing a name instead of a uuid.
+ *
+ * Deliberately minimal: id, name, role, active. No email, no last login, no
+ * password metadata - an agent needs to know who Divya is, nothing more.
+ */
+recordsRouter.get('/users', async (_req, res, next) => {
+  try {
+    const result = await query<{ id: string; name: string; role: string; active: boolean }>(
+      'SELECT id, name, role, active FROM users ORDER BY name',
+    );
+    res.json(result.rows);
+  } catch (err) {
+    next(err);
+  }
 });
 
 recordsRouter.get('/:entity/schema', (req, res) => {
@@ -70,6 +88,31 @@ recordsRouter.get('/:entity/:id', async (req, res, next) => {
     const config = requireEntity(req, res);
     if (!config) return;
     res.json(await crud.get(config, actorOf(req), req.params.id));
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * One record's history.
+ *
+ * Scoped through crud.get first, so a user who cannot see the record cannot
+ * read its history either - and gets the same 404, not a 403.
+ */
+recordsRouter.get('/:entity/:id/history', async (req, res, next) => {
+  try {
+    const config = requireEntity(req, res);
+    if (!config) return;
+
+    await crud.get(config, actorOf(req), req.params.id);
+
+    const result = await query(
+      `SELECT id, at, actor_name AS actor, action, entity_key AS "entityKey",
+              record_id AS "recordId", summary
+       FROM audit_log WHERE record_id = $1 ORDER BY id DESC LIMIT 200`,
+      [req.params.id],
+    );
+    res.json(result.rows);
   } catch (err) {
     next(err);
   }

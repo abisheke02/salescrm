@@ -24,6 +24,8 @@ import FormsPage from './features/forms';
 import BroadcastsPage from './features/broadcasts';
 import WebsiteApiPage from './features/websiteApi';
 import PublicFormPage from './features/publicForms';
+import LoginPage from './pages/LoginPage';
+import { RequireAuth } from './components/RequireAuth';
 import './index.css';
 
 const router = createBrowserRouter([
@@ -34,8 +36,17 @@ const router = createBrowserRouter([
     element: <PublicFormPage />,
   },
   {
+    // Signing in is public; everything inside the shell is not.
+    path: '/login',
+    element: <LoginPage />,
+  },
+  {
     path: '/',
-    element: <App />,
+    element: (
+      <RequireAuth>
+        <App />
+      </RequireAuth>
+    ),
     children: [
       { index: true, element: <Navigate to="/gym-lead" replace /> },
       { path: 'reports', element: <ReportsPage /> },

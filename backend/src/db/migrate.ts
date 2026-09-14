@@ -19,6 +19,9 @@ loadEnv();
 const here = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = join(here, 'migrations');
 
+/** Arbitrary but fixed: every migrator in this codebase must use the same id. */
+const MIGRATION_LOCK = 4_812_007;
+
 export async function migrate(): Promise<string[]> {
   const pool = getPool();
   const client = await pool.connect();
@@ -31,6 +34,11 @@ export async function migrate(): Promise<string[]> {
         applied_at timestamptz NOT NULL DEFAULT now()
       );
     `);
+
+    // Serialise migrators. Two app instances starting at the same moment - or
+    // two test files - would otherwise both see a migration as pending and both
+    // try to apply it. The second waits here, then finds it already done.
+    await client.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK]);
 
     const done = new Set(
       (await client.query<{ name: string }>('SELECT name FROM schema_migrations')).rows.map(
@@ -51,7 +59,11 @@ export async function migrate(): Promise<string[]> {
       await client.query('BEGIN');
       try {
         await client.query(sql);
-        await client.query('INSERT INTO schema_migrations (name) VALUES ($1)', [file]);
+        // Belt and braces alongside the lock: never fail on a re-record.
+        await client.query(
+          'INSERT INTO schema_migrations (name) VALUES ($1) ON CONFLICT (name) DO NOTHING',
+          [file],
+        );
         await client.query('COMMIT');
         applied.push(file);
         console.log(`applied ${file}`);
@@ -64,6 +76,9 @@ export async function migrate(): Promise<string[]> {
     if (applied.length === 0) console.log('no pending migrations');
     return applied;
   } finally {
+    // Released explicitly: an advisory lock is held by the session, and a
+    // pooled connection goes back into circulation still holding it.
+    await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK]).catch(() => {});
     client.release();
   }
 }

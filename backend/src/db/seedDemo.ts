@@ -117,7 +117,7 @@ async function main(): Promise<void> {
     throw new Error('Refusing to load demo data with NODE_ENV=production.');
   }
 
-  loadConfig(process.env.CONFIG_DIR ?? join(here, '../config'));
+  loadConfig(process.env.CONFIG_DIR || join(here, '../config'));
   await migrate();
 
   const ids: Record<string, string> = {};

@@ -11,35 +11,27 @@
  */
 
 import { useEffect, useState } from 'react';
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AppearanceMenu } from './components/AppearanceMenu';
 import { api, session } from './services/api';
-import type { EntityConfig, User } from './types';
+import type { EntityConfig } from './types';
 
 export default function App() {
   const [entities, setEntities] = useState<EntityConfig[]>([]);
-  const [users, setUsers] = useState<User[]>([]);
-  const [actorId, setActorId] = useState(session.getActor().id);
   const location = useLocation();
+  const navigate = useNavigate();
+
+  const actor = session.getActor();
 
   useEffect(() => {
-    api.listUsers().then(setUsers);
+    // Which entities a role may even see is decided by the server.
+    api.listEntities().then(setEntities).catch(() => setEntities([]));
   }, []);
 
-  // Re-read the entity list when the acting role changes: `read` permission
-  // decides which entities are even visible.
-  useEffect(() => {
-    api.listEntities().then(setEntities);
-  }, [actorId]);
-
-  function switchActor(id: string) {
-    session.setActor(id);
-    setActorId(id);
-    // Force the current page to refetch under the new role.
-    window.dispatchEvent(new Event('actor-changed'));
+  function signOut() {
+    session.signOut();
+    navigate('/login', { replace: true });
   }
-
-  const actor = users.find((u) => u.id === actorId);
 
   return (
     <div className="app">
@@ -133,23 +125,17 @@ export default function App() {
           </div>
           <div className="who">
             <AppearanceMenu />
-            <span>Acting as</span>
-            <select
-              value={actorId}
-              onChange={(e) => switchActor(e.target.value)}
-              style={{ width: 'auto' }}
-            >
-              {users.map((user) => (
-                <option key={user.id} value={user.id}>
-                  {user.name} — {user.role}
-                </option>
-              ))}
-            </select>
-            {actor?.role === 'agent' && <span className="chip">scope: own</span>}
+            <span>
+              {actor.name} · <strong>{actor.role}</strong>
+            </span>
+            {actor.role === 'agent' && <span className="chip">sees only their own</span>}
+            <button className="btn btn-sm" onClick={signOut}>
+              Sign out
+            </button>
           </div>
         </div>
 
-        <Outlet key={actorId} />
+        <Outlet />
       </div>
     </div>
   );
