@@ -1,0 +1,365 @@
+/**
+ * services/crud.ts - Generic create/read/update/delete for any configured
+ * entity. The engine the whole product sits on.
+ *
+ * Hard rules enforced here, in one place, so every write path inherits them:
+ *   - Parameterized queries only. Entity keys come from the config registry and
+ *     are never interpolated into SQL.
+ *   - Validation is authoritative (services/validation.ts).
+ *   - Stage transitions are enforced (services/transitions.ts).
+ *   - RBAC row filters become WHERE clauses; hidden fields are stripped from
+ *     results; readonly fields are rejected on write (middleware/rbac.ts).
+ *   - Calculated fields are server-owned and never taken from a payload.
+ *   - Every create/update/delete writes an audit row.
+ *   - Deletes are soft by default.
+ */
+
+import type { EntityConfig } from '../config/types.js';
+import { query } from '../db/index.js';
+import {
+  PROMOTED_COLUMNS,
+  applyCreatorScope,
+  assertCan,
+  assertWritableFields,
+  rowFilterSql,
+  stripHidden,
+  type Actor,
+} from '../middleware/rbac.js';
+import { assertTransitionAllowed, assertValidInitialStage } from './transitions.js';
+import { applyDefaults, normalize, validate } from './validation.js';
+
+export class ValidationFailed extends Error {
+  readonly status = 422;
+  constructor(readonly fields: Record<string, string>) {
+    super('Validation failed');
+    this.name = 'ValidationFailed';
+  }
+}
+
+export class NotFound extends Error {
+  readonly status = 404;
+  constructor(message = 'Record not found') {
+    super(message);
+    this.name = 'NotFound';
+  }
+}
+
+export interface RecordRow {
+  id: string;
+  entity_key: string;
+  entity_version: number;
+  full_name: string | null;
+  phone: string | null;
+  email: string | null;
+  source: string | null;
+  status: string | null;
+  owner_id: string | null;
+  next_follow_up: string | null;
+  data: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ListQuery {
+  search?: string;
+  status?: string;
+  source?: string;
+  ownerId?: string;
+  sortField?: string;
+  sortDirection?: 'asc' | 'desc';
+  page?: number;
+  pageSize?: number;
+}
+
+/** Split a flat payload into promoted columns and the jsonb payload. */
+function split(payload: Record<string, unknown>) {
+  const promoted: Record<string, unknown> = {};
+  const data: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(payload)) {
+    if (PROMOTED_COLUMNS.has(key)) promoted[key] = value;
+    else data[key] = value;
+  }
+  return { promoted, data };
+}
+
+/** Flatten a row back into the shape a form and the validator work with. */
+export function flatten(row: RecordRow): Record<string, unknown> {
+  return {
+    full_name: row.full_name ?? '',
+    phone: row.phone ?? '',
+    email: row.email ?? '',
+    source: row.source ?? '',
+    status: row.status ?? '',
+    owner_id: row.owner_id ?? '',
+    next_follow_up: row.next_follow_up ?? '',
+    ...row.data,
+  };
+}
+
+/** Strip fields the server owns, whatever the caller sent. */
+function dropCalculated(
+  config: EntityConfig,
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  const out = { ...payload };
+  for (const field of config.fields) {
+    if (field.calculated) delete out[field.name];
+  }
+  return out;
+}
+
+async function audit(
+  actor: Actor & { name?: string },
+  action: string,
+  entityKey: string,
+  recordId: string | null,
+  summary: string,
+): Promise<void> {
+  await query(
+    `INSERT INTO audit_log (actor_id, actor_name, action, entity_key, record_id, summary)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [actor.id, actor.name ?? actor.role, action, entityKey, recordId, summary],
+  );
+}
+
+// --- read ------------------------------------------------------------------
+
+export async function list(
+  config: EntityConfig,
+  actor: Actor,
+  q: ListQuery = {},
+): Promise<{ rows: RecordRow[]; total: number; page: number; pageSize: number }> {
+  assertCan(config, 'read', actor);
+
+  const where: string[] = ['entity_key = $1', 'deleted_at IS NULL'];
+  const values: unknown[] = [config.key];
+  let i = 2;
+
+  // Row-level scope, as SQL. Never a post-fetch filter.
+  const scope = rowFilterSql(config, actor, i);
+  if (scope.text) {
+    where.push(scope.text);
+    values.push(...scope.values);
+    i += scope.values.length;
+  }
+
+  if (q.status) {
+    where.push(`status = $${i}`);
+    values.push(q.status);
+    i += 1;
+  }
+  if (q.source) {
+    where.push(`source = $${i}`);
+    values.push(q.source);
+    i += 1;
+  }
+  if (q.ownerId === 'unassigned') {
+    where.push('owner_id IS NULL');
+  } else if (q.ownerId) {
+    where.push(`owner_id = $${i}`);
+    values.push(q.ownerId);
+    i += 1;
+  }
+  if (q.search) {
+    where.push(`(full_name ILIKE $${i} OR phone ILIKE $${i} OR email ILIKE $${i})`);
+    values.push(`%${q.search}%`);
+    i += 1;
+  }
+
+  const clause = where.join(' AND ');
+
+  // Sort column is resolved against declared fields — never taken raw.
+  const sortField = q.sortField ?? 'created_at';
+  const sortable =
+    sortField === 'created_at' || sortField === 'updated_at'
+      ? `"${sortField}"`
+      : PROMOTED_COLUMNS.has(sortField)
+        ? `"${sortField}"`
+        : config.fields.some((f) => f.name === sortField)
+          ? `data->>'${sortField}'`
+          : '"created_at"';
+  const direction = q.sortDirection === 'asc' ? 'ASC' : 'DESC';
+
+  const page = Math.max(1, q.page ?? 1);
+  const pageSize = Math.min(200, Math.max(1, q.pageSize ?? 25));
+
+  const totalResult = await query<{ count: string }>(
+    `SELECT count(*)::text AS count FROM records WHERE ${clause}`,
+    values,
+  );
+
+  const rows = await query<RecordRow>(
+    `SELECT * FROM records WHERE ${clause}
+     ORDER BY ${sortable} ${direction}
+     LIMIT $${i} OFFSET $${i + 1}`,
+    [...values, pageSize, (page - 1) * pageSize],
+  );
+
+  return {
+    rows: rows.rows.map((r) => stripHidden(config, actor, r)),
+    total: Number(totalResult.rows[0]?.count ?? 0),
+    page,
+    pageSize,
+  };
+}
+
+export async function get(
+  config: EntityConfig,
+  actor: Actor,
+  id: string,
+): Promise<RecordRow> {
+  assertCan(config, 'read', actor);
+
+  const values: unknown[] = [config.key, id];
+  const scope = rowFilterSql(config, actor, 3);
+  const scopeClause = scope.text ? ` AND ${scope.text}` : '';
+
+  const result = await query<RecordRow>(
+    `SELECT * FROM records
+     WHERE entity_key = $1 AND id = $2 AND deleted_at IS NULL${scopeClause}`,
+    [...values, ...scope.values],
+  );
+
+  // Out-of-scope records return 404, not 403 — a 403 confirms the record
+  // exists, which is itself a leak.
+  const row = result.rows[0];
+  if (!row) throw new NotFound();
+
+  return stripHidden(config, actor, row);
+}
+
+// --- write -----------------------------------------------------------------
+
+export async function create(
+  config: EntityConfig,
+  actor: Actor & { name?: string },
+  input: Record<string, unknown>,
+): Promise<RecordRow> {
+  assertCan(config, 'create', actor);
+  assertWritableFields(config, actor, input);
+
+  // Order matters: drop server-owned fields, then default the creator's scope
+  // (so they can see what they create), then config defaults (so a required
+  // field like `status: new` is satisfied), then normalize.
+  const payload = normalize(
+    config,
+    applyDefaults(config, applyCreatorScope(config, actor, dropCalculated(config, input))),
+  );
+
+  const errors = validate(config, payload);
+  if (Object.keys(errors).length > 0) throw new ValidationFailed(errors);
+
+  const status =
+    String(payload[config.pipeline.field] ?? '') || config.pipeline.stages[0].value;
+  assertValidInitialStage(config, status);
+
+  const { promoted, data } = split({ ...payload, [config.pipeline.field]: status });
+
+  const result = await query<RecordRow>(
+    `INSERT INTO records
+       (entity_key, entity_version, full_name, phone, email, source, status,
+        owner_id, next_follow_up, data, created_by, updated_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)
+     RETURNING *`,
+    [
+      config.key,
+      config.version,
+      promoted.full_name ?? null,
+      promoted.phone ?? null,
+      promoted.email ?? null,
+      promoted.source ?? 'manual',
+      status,
+      promoted.owner_id || null,
+      promoted.next_follow_up || null,
+      JSON.stringify(data),
+      actor.id,
+    ],
+  );
+
+  const row = result.rows[0];
+  await audit(actor, 'create', config.key, row.id, `Created ${config.label} "${row.full_name}"`);
+  return stripHidden(config, actor, row);
+}
+
+export async function update(
+  config: EntityConfig,
+  actor: Actor & { name?: string },
+  id: string,
+  input: Record<string, unknown>,
+): Promise<RecordRow> {
+  assertCan(config, 'update', actor);
+  assertWritableFields(config, actor, input);
+
+  // Read through the same scoped path, so an agent cannot update a record they
+  // are not allowed to see.
+  const existing = await get(config, actor, id);
+
+  const patch = normalize(config, dropCalculated(config, input));
+  const merged = { ...flatten(existing), ...patch };
+
+  const errors = validate(config, merged);
+  if (Object.keys(errors).length > 0) throw new ValidationFailed(errors);
+
+  const nextStatus = String(merged[config.pipeline.field] ?? existing.status ?? '');
+  const stageChanged = nextStatus !== existing.status;
+  if (stageChanged) {
+    assertTransitionAllowed(config, existing.status ?? '', nextStatus);
+  }
+
+  const { promoted, data } = split(merged);
+
+  const result = await query<RecordRow>(
+    `UPDATE records SET
+       full_name = $3, phone = $4, email = $5, source = $6, status = $7,
+       owner_id = $8, next_follow_up = $9, data = $10,
+       updated_at = now(), updated_by = $11
+     WHERE entity_key = $1 AND id = $2 AND deleted_at IS NULL
+     RETURNING *`,
+    [
+      config.key,
+      id,
+      promoted.full_name ?? null,
+      promoted.phone ?? null,
+      promoted.email ?? null,
+      promoted.source ?? null,
+      nextStatus,
+      promoted.owner_id || null,
+      promoted.next_follow_up || null,
+      JSON.stringify(data),
+      actor.id,
+    ],
+  );
+
+  const row = result.rows[0];
+  if (!row) throw new NotFound();
+
+  await audit(
+    actor,
+    stageChanged ? 'stage_change' : 'update',
+    config.key,
+    id,
+    stageChanged
+      ? `Moved "${row.full_name}" from ${existing.status} to ${nextStatus}`
+      : `Updated ${config.label} "${row.full_name}"`,
+  );
+
+  return stripHidden(config, actor, row);
+}
+
+export async function remove(
+  config: EntityConfig,
+  actor: Actor & { name?: string },
+  id: string,
+): Promise<void> {
+  assertCan(config, 'delete', actor);
+
+  const existing = await get(config, actor, id);
+
+  await query(
+    `UPDATE records SET deleted_at = now(), updated_by = $3
+     WHERE entity_key = $1 AND id = $2`,
+    [config.key, id, actor.id],
+  );
+
+  await audit(actor, 'delete', config.key, id, `Deleted ${config.label} "${existing.full_name}"`);
+}

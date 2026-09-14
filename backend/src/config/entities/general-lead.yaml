@@ -1,0 +1,207 @@
+# general-lead.yaml
+# The baseline lead type. Every vertical config is this shape plus
+# vertical-specific fields. Adding a new lead type means adding a file here —
+# no new code, no frontend change, no migration.
+#
+# Contract notes:
+#  - `key` must be unique across all entity configs and is the only value ever
+#    used to resolve an entity server-side. Unknown keys are rejected before
+#    touching the database (SECURITY.md 4.4).
+#  - `version` is bumped on any breaking field change; fieldVersioning.ts uses
+#    it so existing records stay readable.
+#  - Field-level `validation` is enforced SERVER-SIDE. The frontend mirrors it
+#    for UX only and is never trusted.
+
+key: general-lead
+version: 3
+label: Lead
+labelPlural: Leads
+icon: user-plus
+description: Generic lead type used when no vertical template applies.
+
+fields:
+  - name: full_name
+    label: Full name
+    type: text
+    required: true
+    validation: { minLength: 2, maxLength: 120 }
+    showInList: true
+    searchable: true
+
+  - name: phone
+    label: Phone
+    type: phone
+    required: true
+    validation: { pattern: '^\+?[0-9]{10,15}$' }
+    showInList: true
+    searchable: true
+    # Used as the WhatsApp identity; normalized to E.164 on save.
+    whatsappIdentity: true
+
+  - name: email
+    label: Email
+    type: email
+    required: false
+    validation: { maxLength: 200 }
+    showInList: true
+    searchable: true
+
+  - name: source
+    label: Source
+    type: select
+    required: true
+    default: manual
+    options: [manual, web_form, whatsapp, instagram, facebook, referral, walk_in, import]
+    showInList: true
+
+  # Attribution beyond a bare source enum: which campaign actually produced the
+  # lead, so spend can be judged against paying customers rather than clicks.
+  - name: campaign
+    label: Campaign
+    type: lookup
+    lookupEntity: campaign
+    lookupDisplayField: name
+    required: false
+    showInList: false
+
+  - name: status
+    label: Status
+    type: select
+    required: true
+    default: new
+    options: [new, contacted, qualified, proposal, won, lost]
+    showInList: true
+    pipelineStage: true
+
+  - name: owner_id
+    label: Owner
+    type: user
+    required: false
+    showInList: true
+    # Populated by leadRouting.ts when a lead arrives unassigned.
+
+  # Rule-based score, evaluated server-side by the formula engine. Rule-based
+  # only in v1 — AI scoring is a later phase (IMPLEMENTATION_PLAN.md §1).
+  - name: lead_score
+    label: Lead score
+    type: number
+    calculated: true
+    formula: "IF(email != '', 20, 0) + IF(source == 'referral', 30, 0) + IF(source == 'web_form', 15, 0)"
+    showInList: false
+
+  # --- messaging consent ---------------------------------------------------
+  # Not preferences. These are the legal and platform-policy basis for
+  # contacting someone, and Meta requires opt-in before any WhatsApp message.
+  # Stored with when and how, because "we had consent" is a claim you may have
+  # to evidence. See services/consent.ts.
+  - name: whatsapp_opt_in
+    label: WhatsApp opt-in
+    type: boolean
+    default: false
+    showInList: false
+
+  - name: email_opt_in
+    label: Email opt-in
+    type: boolean
+    default: false
+    showInList: false
+
+  - name: unsubscribed_at
+    label: Unsubscribed
+    type: date
+    showInList: false
+    # An unsubscribe is PERMANENT and outranks every opt-in flag. Never cleared
+    # by us, never resurrected by an import.
+
+  - name: notes
+    label: Notes
+    type: textarea
+    required: false
+    validation: { maxLength: 5000 }
+
+  - name: next_follow_up
+    label: Next follow-up
+    type: date
+    required: false
+    showInList: true
+
+pipeline:
+  field: status
+  stages:
+    - { value: new,       label: New,       color: slate }
+    - { value: contacted, label: Contacted, color: blue }
+    - { value: qualified, label: Qualified, color: indigo }
+    - { value: proposal,  label: Proposal,  color: amber }
+    - { value: won,       label: Won,       color: green,  terminal: true }
+    - { value: lost,      label: Lost,      color: red,    terminal: true }
+
+  # Stage transitions are ENFORCED server-side, not merely suggested in the UI.
+  # Without this a lead can jump straight from `new` to `won` — by a mis-drag on
+  # the kanban, a bad import, or an API caller — and every funnel metric built
+  # on stage history becomes fiction.
+  #
+  # A stage with an empty allowedNext is terminal: reopening is a deliberate
+  # admin action, not a drag.
+  transitions:
+    enforce: true
+    rules:
+      new:       { allowedNext: [contacted, lost] }
+      contacted: { allowedNext: [qualified, lost] }
+      qualified: { allowedNext: [proposal, lost] }
+      proposal:  { allowedNext: [won, lost] }
+      won:       { allowedNext: [] }
+      lost:      { allowedNext: [] }
+
+views:
+  list:
+    defaultSort: { field: created_at, direction: desc }
+    pageSize: 25
+  kanban:
+    groupBy: status
+
+# Which fields a public (unauthenticated) form is allowed to write.
+# Anything not listed here is rejected on submission — a public form must never
+# be able to set status, owner, or any internal field.
+publicForm:
+  enabled: true
+  writableFields: [full_name, phone, email, notes, whatsapp_opt_in, email_opt_in]
+  onSubmit:
+    setSource: web_form
+    setStatus: new
+    route: true          # hand to leadRouting.ts
+    rateLimitPerMinute: 10
+    # Values stamped by the server on every submission from this form. A
+    # submitter can never supply these.
+    setFields:
+      source: web_form
+    successMessage: "Thank you — we will be in touch shortly."
+    # Somebody has to know a lead arrived. An unwatched inbox is how a web
+    # enquiry sits for three days.
+    notifyOnSubmit:
+      - role:admin
+      - assigned_owner
+
+permissions:
+  create: [admin, manager, agent]
+  read:   [admin, manager, agent]
+  update: [admin, manager, agent]
+  delete: [admin]
+
+  # Row-level scoping. A generic filter expression rather than a hardcoded
+  # keyword, so a new scope rule needs config, not code. `current_user` is
+  # resolved server-side from the session — never from anything the client sent.
+  # Applied as a WHERE clause, never as a post-fetch filter.
+  filters:
+    agent:
+      - { field: owner_id, operator: "==", value: current_user }
+
+  # Field-level visibility, on top of row-level scope. Entity-level CRUD alone
+  # cannot express "sales may work this lead but must not see what it is worth".
+  # Enforced server-side: a hidden field is stripped from the response, not
+  # merely hidden by CSS.
+  fieldPermissions:
+    agent:
+      lead_score: readonly
+    viewer:
+      lead_score: hidden
+      notes: readonly

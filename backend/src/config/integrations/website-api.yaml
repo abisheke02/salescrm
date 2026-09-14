@@ -1,0 +1,81 @@
+# website-api.yaml — lead capture from a client's own website over HTTP
+#
+# For clients who already have a website they are not going to change. They keep
+# their form, their markup, their branding; on submit their site POSTs JSON to
+# our endpoint.
+#
+# This is the third capture path. The other two:
+#   - native-forms: we host the form at /f/:slug
+#   - embed:        our form rendered inside their page
+# Same ingestion rules for all three — one validator, one audit trail.
+
+key: website-api
+name: Website lead capture API
+vendor: VisionNex CRM
+category: lead-source
+summary: >
+  The client keeps their own website and form. Their site POSTs each submission
+  to our endpoint over HTTPS and it becomes a record in the CRM.
+
+credentialKind: api_key
+hasWebhook: false
+isLeadSource: true
+
+capabilities:
+  - Accept leads by HTTPS POST from any website or backend
+  - Publishable keys for browser JavaScript, origin-restricted
+  - Secret keys for server-to-server, with optional HMAC signature
+  - Per-key rate limiting and a full delivery log
+
+endpoint:
+  method: POST
+  path: /api/capture/v1/leads
+  contentType: application/json
+  authHeader: X-Api-Key
+  signatureHeader: X-Signature
+  timestampHeader: X-Timestamp
+  idempotencyHeader: Idempotency-Key
+
+# The two key kinds are not a preference. A key in browser JavaScript is public
+# by construction, so it gets the narrowest possible powers.
+keyKinds:
+  publishable:
+    prefix: pk_live_
+    placement: browser
+    scope: create-only, single entity
+    requiresOriginAllowlist: true
+    canRead: false
+    defaultRateLimitPerMinute: 10
+  secret:
+    prefix: sk_live_
+    placement: server
+    scope: create-only, single entity
+    requiresOriginAllowlist: false
+    supportsHmacSignature: true
+    defaultRateLimitPerMinute: 60
+
+# Enforced in order. Every outcome, pass or fail, is written to the delivery log.
+requestChecks:
+  - { step: resolve_key,      failStatus: 401 }
+  - { step: origin_allowlist, failStatus: 403, appliesTo: publishable }
+  - { step: rate_limit,       failStatus: 429 }
+  - { step: body_size_cap,    failStatus: 413 }
+  - { step: hmac_signature,   failStatus: 401, appliesTo: signing_enabled }
+  - { step: field_allowlist,  failStatus: 400 }
+  - { step: validation,       failStatus: 422 }
+
+# Rejected fields are NAMED in the 400 response rather than dropped. A silently
+# ignored field is how a client ends up believing data is captured when it is not.
+rejectUnknownFields: true
+
+# Set by the server on every capture. A caller can never supply these.
+serverControlledFields:
+  - source        # always web_form
+  - status        # always the first pipeline stage
+  - owner_id      # assigned by leadRouting.ts
+
+externalSteps:
+  - Their web developer adds a POST to our endpoint on form submit
+  - Give them the endpoint URL, a key, and the field list from the CRM
+  - Add their domain to the key allowlist if the call runs in the browser
+  - Fire a test request and confirm it appears in the delivery log

@@ -1,0 +1,310 @@
+/**
+ * services/api.ts - Frontend API client layer.
+ *
+ * ALL network access goes through here. No fetch calls in components - that is
+ * how auth handling and error handling drift apart.
+ *
+ * Currently backed by mocks/server.ts because the backend does not exist yet.
+ * Flip USE_MOCK to false once Phase 1 is up; the call signatures below are the
+ * real contract, so components do not change when the switch happens.
+ *
+ * Rules that carry over to the real client:
+ *   - Schemas are cached per entity and invalidated when config changes.
+ *   - 401 clears the session and redirects to login; 403 shows "not permitted"
+ *     without leaking what exists.
+ *   - Errors are normalized to ApiError so components handle one contract.
+ */
+
+import { mockServer, flatten, setActor, getActor } from '../mocks/server';
+import type {
+  ApiError,
+  AuditEntry,
+  ApiKey,
+  ColumnMapping,
+  FieldConfig,
+  ImportPlan,
+  ImportResult,
+  AudiencePreview,
+  AudienceRule,
+  Broadcast,
+  BroadcastChannel,
+  ConsentState,
+  DeliveryRow,
+  MessageTemplate,
+  SendingLimits,
+  AvailableFormField,
+  Connection,
+  Delivery,
+  CrmRecord,
+  EntityConfig,
+  ExternalForm,
+  FieldMapping,
+  FormDefinition,
+  FormTemplate,
+  ListQuery,
+  Paginated,
+  ProviderManifest,
+  PublicEntitySchema,
+  RecordPayload,
+  User,
+} from '../types';
+
+const USE_MOCK = true;
+
+const schemaCache = new Map<string, EntityConfig>();
+
+function notImplemented(): never {
+  throw {
+    status: 501,
+    message: 'Real API not implemented yet - see docs/IMPLEMENTATION_PLAN.md',
+  } as ApiError;
+}
+
+export function isApiError(error: unknown): error is ApiError {
+  return typeof error === 'object' && error !== null && 'status' in error;
+}
+
+export function errorMessage(error: unknown): string {
+  if (isApiError(error)) return error.message;
+  if (error instanceof Error) return error.message;
+  return 'Something went wrong';
+}
+
+export const api = {
+  listEntities(): Promise<EntityConfig[]> {
+    return USE_MOCK ? mockServer.listEntities() : notImplemented();
+  },
+
+  async getSchema(entityKey: string): Promise<EntityConfig> {
+    const cached = schemaCache.get(entityKey);
+    if (cached) return cached;
+    const schema = USE_MOCK ? await mockServer.getSchema(entityKey) : notImplemented();
+    schemaCache.set(entityKey, schema);
+    return schema;
+  },
+
+  getPublicSchema(entityKey: string): Promise<PublicEntitySchema> {
+    return USE_MOCK ? mockServer.getPublicSchema(entityKey) : notImplemented();
+  },
+
+  list(entityKey: string, query?: ListQuery): Promise<Paginated<CrmRecord>> {
+    return USE_MOCK ? mockServer.list(entityKey, query) : notImplemented();
+  },
+
+  get(entityKey: string, id: string): Promise<CrmRecord> {
+    return USE_MOCK ? mockServer.get(entityKey, id) : notImplemented();
+  },
+
+  create(entityKey: string, payload: RecordPayload): Promise<CrmRecord> {
+    return USE_MOCK ? mockServer.create(entityKey, payload) : notImplemented();
+  },
+
+  update(entityKey: string, id: string, payload: RecordPayload): Promise<CrmRecord> {
+    return USE_MOCK ? mockServer.update(entityKey, id, payload) : notImplemented();
+  },
+
+  remove(entityKey: string, id: string): Promise<void> {
+    return USE_MOCK ? mockServer.remove(entityKey, id) : notImplemented();
+  },
+
+  submitPublic(entityKey: string, payload: RecordPayload): Promise<{ id: string }> {
+    return USE_MOCK ? mockServer.submitPublic(entityKey, payload) : notImplemented();
+  },
+
+  // --- CSV import / export --------------------------------------------------
+
+  importTemplate(entityKey: string): Promise<string> {
+    return USE_MOCK ? mockServer.importTemplate(entityKey) : notImplemented();
+  },
+
+  importableFields(entityKey: string): Promise<FieldConfig[]> {
+    return USE_MOCK ? mockServer.importableFields(entityKey) : notImplemented();
+  },
+
+  /** Phase 1: what WOULD happen. Writes nothing. */
+  planImport(
+    entityKey: string,
+    rows: Record<string, string>[],
+    mapping: ColumnMapping[],
+    assignTo: string | null,
+  ): Promise<ImportPlan> {
+    return USE_MOCK
+      ? mockServer.planImport(entityKey, rows, mapping, assignTo)
+      : notImplemented();
+  },
+
+  /** Phase 2: write the rows the plan approved. */
+  commitImport(entityKey: string, plan: ImportPlan): Promise<ImportResult> {
+    return USE_MOCK ? mockServer.commitImport(entityKey, plan) : notImplemented();
+  },
+
+  exportRecords(entityKey: string, query?: ListQuery): Promise<string> {
+    return USE_MOCK ? mockServer.exportRecords(entityKey, query) : notImplemented();
+  },
+
+  listUsers(): Promise<User[]> {
+    return USE_MOCK ? mockServer.listUsers() : notImplemented();
+  },
+
+  /** Pass a recordId for one record's history; the full log is admin/manager only. */
+  listAudit(recordId?: string): Promise<AuditEntry[]> {
+    return USE_MOCK ? mockServer.listAudit(recordId) : notImplemented();
+  },
+
+  // --- integrations --------------------------------------------------------
+
+  listProviders(): Promise<ProviderManifest[]> {
+    return USE_MOCK ? mockServer.listProviders() : notImplemented();
+  },
+
+  listConnections(): Promise<Connection[]> {
+    return USE_MOCK ? mockServer.listConnections() : notImplemented();
+  },
+
+  getConnection(id: string): Promise<Connection> {
+    return USE_MOCK ? mockServer.getConnection(id) : notImplemented();
+  },
+
+  saveConnection(id: string, config: Record<string, string>): Promise<Connection> {
+    return USE_MOCK ? mockServer.saveConnection(id, config) : notImplemented();
+  },
+
+  testConnection(id: string): Promise<{ ok: boolean; detail: string }> {
+    return USE_MOCK ? mockServer.testConnection(id) : notImplemented();
+  },
+
+  disconnect(id: string): Promise<Connection> {
+    return USE_MOCK ? mockServer.disconnect(id) : notImplemented();
+  },
+
+  listExternalForms(): Promise<ExternalForm[]> {
+    return USE_MOCK ? mockServer.listExternalForms() : notImplemented();
+  },
+
+  saveMapping(formId: string, mappings: FieldMapping[]): Promise<ExternalForm> {
+    return USE_MOCK ? mockServer.saveMapping(formId, mappings) : notImplemented();
+  },
+
+  // --- broadcasts ----------------------------------------------------------
+
+  listMessageTemplates(): Promise<MessageTemplate[]> {
+    return USE_MOCK ? mockServer.listTemplates_messaging() : notImplemented();
+  },
+
+  listBroadcasts(): Promise<Broadcast[]> {
+    return USE_MOCK ? mockServer.listBroadcasts() : notImplemented();
+  },
+
+  getSendingLimits(): Promise<SendingLimits[]> {
+    return USE_MOCK ? mockServer.getSendingLimits() : notImplemented();
+  },
+
+  previewAudience(rule: AudienceRule, channel: BroadcastChannel): Promise<AudiencePreview> {
+    return USE_MOCK ? mockServer.previewAudience(rule, channel) : notImplemented();
+  },
+
+  checkBroadcast(input: {
+    channel: BroadcastChannel;
+    templateId: string;
+    audience: AudienceRule;
+  }): Promise<{ blockers: string[]; warnings: string[]; estimatedWindows: number }> {
+    return USE_MOCK ? mockServer.checkBroadcast(input) : notImplemented();
+  },
+
+  saveBroadcast(input: Broadcast): Promise<Broadcast> {
+    return USE_MOCK ? mockServer.saveBroadcast(input) : notImplemented();
+  },
+
+  queueBroadcast(id: string, preview: AudiencePreview): Promise<Broadcast> {
+    return USE_MOCK ? mockServer.queueBroadcast(id, preview) : notImplemented();
+  },
+
+  pauseBroadcast(id: string): Promise<Broadcast> {
+    return USE_MOCK ? mockServer.pauseBroadcast(id) : notImplemented();
+  },
+
+  listDeliveryRows(broadcastId: string): Promise<DeliveryRow[]> {
+    return USE_MOCK ? mockServer.listDeliveryRows(broadcastId) : notImplemented();
+  },
+
+  listConsent(): Promise<ConsentState[]> {
+    return USE_MOCK ? mockServer.listConsent() : notImplemented();
+  },
+
+  unsubscribe(recordId: string, reason: string): Promise<ConsentState> {
+    return USE_MOCK ? mockServer.unsubscribe(recordId, reason) : notImplemented();
+  },
+
+  // --- website lead-capture API --------------------------------------------
+
+  listApiKeys(): Promise<ApiKey[]> {
+    return USE_MOCK ? mockServer.listApiKeys() : notImplemented();
+  },
+
+  /** The full key is returned ONCE here and never again. */
+  createApiKey(input: {
+    label: string;
+    kind: ApiKey['kind'];
+    targetEntity: string;
+    allowedOrigins: string[];
+    rateLimitPerMinute: number;
+    requireSignature: boolean;
+  }): Promise<{ key: ApiKey; plaintext: string }> {
+    return USE_MOCK ? mockServer.createApiKey(input) : notImplemented();
+  },
+
+  revokeApiKey(id: string): Promise<ApiKey> {
+    return USE_MOCK ? mockServer.revokeApiKey(id) : notImplemented();
+  },
+
+  listDeliveries(): Promise<Delivery[]> {
+    return USE_MOCK ? mockServer.listDeliveries() : notImplemented();
+  },
+
+  /** Fires a simulated inbound POST through the real capture path. */
+  sendTestLead(
+    keyId: string,
+    payload: Record<string, unknown>,
+  ): Promise<Delivery> {
+    return USE_MOCK ? mockServer.captureLead(keyId, payload) : notImplemented();
+  },
+
+  // --- native forms --------------------------------------------------------
+
+  listForms(): Promise<FormDefinition[]> {
+    return USE_MOCK ? mockServer.listForms() : notImplemented();
+  },
+
+  getForm(id: string): Promise<FormDefinition> {
+    return USE_MOCK ? mockServer.getForm(id) : notImplemented();
+  },
+
+  listTemplates(): Promise<FormTemplate[]> {
+    return USE_MOCK ? mockServer.listTemplates() : notImplemented();
+  },
+
+  availableFormFields(entityKey: string): Promise<AvailableFormField[]> {
+    return USE_MOCK ? mockServer.availableFormFields(entityKey) : notImplemented();
+  },
+
+  saveForm(form: FormDefinition): Promise<FormDefinition> {
+    return USE_MOCK ? mockServer.saveForm(form) : notImplemented();
+  },
+
+  deleteForm(id: string): Promise<void> {
+    return USE_MOCK ? mockServer.deleteForm(id) : notImplemented();
+  },
+
+  pipelineReport(entityKey: string) {
+    return USE_MOCK ? mockServer.pipelineReport(entityKey) : notImplemented();
+  },
+
+  sourceReport(entityKey: string) {
+    return USE_MOCK ? mockServer.sourceReport(entityKey) : notImplemented();
+  },
+};
+
+/** Demo-only role switching. Replaced by real auth in Phase 1. */
+export const session = { setActor, getActor };
+
+export { flatten };

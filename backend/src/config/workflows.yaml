@@ -1,0 +1,140 @@
+# workflows.yaml — automated triggers and actions
+#
+# Shape taken from the VisionNex HQ build (D:\vision), which already runs this
+# in production. Three trigger types cover almost everything real:
+#   record_created  — something arrived
+#   field_change    — something moved (usually a pipeline stage)
+#   scheduled       — cron; the only way to act on things that DIDN'T happen
+#
+# The third one is the one people forget, and it is the most valuable in a CRM.
+# Nothing fires when a lead is ignored for four days — that is precisely the
+# event you need to catch, and only a scheduled sweep can see it.
+#
+# Templating: {{record.<field>}} and {{today}} are resolved server-side.
+# Recipients: `role:<slug>` fans out to everyone holding that role;
+#             `assigned_owner` resolves to the record's current owner.
+
+workflows:
+  # --- arrival -------------------------------------------------------------
+  - name: New lead → acknowledge on WhatsApp
+    entity: general-lead
+    trigger: record_created
+    # Only for leads that came in from outside; a manually typed lead does not
+    # need an automated "thanks for your enquiry".
+    condition:
+      field: source
+      operator: in
+      value: [web_form, whatsapp, instagram, facebook]
+    actions:
+      - type: whatsapp_template
+        template: general_enquiry_ack
+        variables: [full_name]
+      - type: notify
+        recipients: [role:manager]
+        message: "New {{record.source}} lead: {{record.full_name}} ({{record.phone}})"
+
+  - name: New lead → assign an owner
+    entity: general-lead
+    trigger: record_created
+    condition:
+      field: owner_id
+      operator: is_empty
+    actions:
+      - type: route
+        strategy: round_robin
+
+  # --- stage movement ------------------------------------------------------
+  - name: Gym trial booked → confirm and remind
+    entity: gym-lead
+    trigger: field_change
+    condition:
+      field: status
+      to: trial_booked
+    actions:
+      - type: whatsapp_template
+        template: gym_trial_confirmation
+        variables: [full_name, trial_date]
+      - type: set_field
+        field: next_follow_up
+        value: "{{record.trial_date}}"
+
+  - name: Lead won → notify and stop chasing
+    entity: general-lead
+    trigger: field_change
+    condition:
+      field: status
+      to: won
+    actions:
+      - type: notify
+        recipients: [role:admin, role:manager]
+        message: "{{record.full_name}} converted — source {{record.source}}"
+      - type: set_field
+        field: next_follow_up
+        value: null
+
+  - name: Lead lost → record the reason
+    entity: general-lead
+    trigger: field_change
+    condition:
+      field: status
+      to: lost
+    actions:
+      - type: notify
+        recipients: [assigned_owner]
+        message: "Marked lost: {{record.full_name}}. Add a reason in Notes if you have not."
+
+  # --- scheduled sweeps ----------------------------------------------------
+  - name: Follow-ups due today
+    entity: general-lead
+    trigger: scheduled
+    schedule: "0 9 * * *"          # 09:00 IST daily
+    description: Morning list of everything due today, to each owner.
+    condition:
+      field: next_follow_up
+      operator: eq
+      value: "{{today}}"
+    actions:
+      - type: notify
+        recipients: [assigned_owner]
+        message: "Follow up today: {{record.full_name}} ({{record.phone}})"
+
+  - name: Untouched new lead → escalate
+    entity: general-lead
+    trigger: scheduled
+    schedule: "0 10 * * *"
+    description: >
+      A lead still sitting in `new` after 2 days was never worked. Nothing else
+      in the system fires on this, because nothing happened — which is the point.
+    condition:
+      all:
+        - { field: status, operator: eq, value: new }
+        - { field: created_at, operator: last_n_days, value: 2 }
+    actions:
+      - type: notify
+        recipients: [role:manager]
+        message: "Untouched 2 days: {{record.full_name}} — assigned to {{record.owner_id}}"
+
+  - name: Site visit tomorrow → remind the client
+    entity: real-estate-lead
+    trigger: scheduled
+    schedule: "0 17 * * *"
+    condition:
+      field: site_visit_date
+      operator: eq
+      value: "{{tomorrow}}"
+    actions:
+      - type: whatsapp_template
+        template: property_site_visit_confirm
+        variables: [full_name, site_visit_date, locality]
+
+# Engine rules (enforced in services/workflowEngine.ts):
+#   - Loop protection is mandatory. A workflow whose action changes a field that
+#     triggers the same workflow runs forever. Track execution depth per
+#     originating event and hard-stop past a limit.
+#   - External actions (WhatsApp, email) are queued and retried, never executed
+#     inline in the request path.
+#   - Every execution is logged: which workflow, which record, which actions,
+#     outcome. When a client asks why a customer got a message at 5pm, this log
+#     is the only answer.
+#   - A workflow referencing a field that no longer exists is DISABLED and
+#     flagged, not crashed. Config changes must not take the engine down.

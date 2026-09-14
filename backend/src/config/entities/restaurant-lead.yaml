@@ -1,0 +1,99 @@
+# restaurant-lead.yaml — food/restaurant vertical (Phase 5 template)
+# Enquiry-driven: bookings, bulk orders, catering, events.
+
+key: restaurant-lead
+version: 2
+label: Restaurant Enquiry
+labelPlural: Restaurant Enquiries
+icon: utensils
+description: Table booking, catering or bulk-order enquiry.
+extends: general-lead
+
+fields:
+  # The parent's pipeline is replaced below, so the inherited `status`
+  # options must be replaced too — otherwise the select offers stages this
+  # pipeline does not have. The config loader rejects that mismatch.
+  - name: status
+    label: Status
+    type: select
+    required: true
+    default: new
+    options: [new, contacted, quoted, confirmed, cancelled]
+    showInList: true
+    pipelineStage: true
+
+  - name: enquiry_type
+    label: Enquiry type
+    type: select
+    required: true
+    options: [table_booking, bulk_order, catering, private_event, franchise]
+    showInList: true
+
+  - name: event_date
+    label: Date required
+    type: date
+    required: false
+    showInList: true
+
+  - name: party_size
+    label: Number of people
+    type: number
+    required: false
+    validation: { min: 1, max: 5000 }
+    showInList: true
+
+  - name: cuisine_preference
+    label: Cuisine preference
+    type: select
+    required: false
+    options: [south_indian, north_indian, chinese, continental, mixed]
+
+  - name: dietary_notes
+    label: Dietary requirements
+    type: textarea
+    required: false
+    validation: { maxLength: 1000 }
+
+  - name: estimated_value
+    label: Estimated value (INR)
+    type: number
+    required: false
+    validation: { min: 0, max: 10000000 }
+
+pipeline:
+  field: status
+  stages:
+    - { value: new,        label: New,        color: slate }
+    - { value: contacted,  label: Contacted,  color: blue }
+    - { value: quoted,     label: Quoted,     color: amber }
+    - { value: confirmed,  label: Confirmed,  color: green,  terminal: true }
+    - { value: cancelled,  label: Cancelled,  color: red,    terminal: true }
+
+  # A booking cannot be confirmed before it has been quoted - otherwise the
+  # kitchen gets a confirmed 240-cover event nobody priced.
+  transitions:
+    enforce: true
+    rules:
+      new:       { allowedNext: [contacted, cancelled] }
+      contacted: { allowedNext: [quoted, cancelled] }
+      quoted:    { allowedNext: [confirmed, cancelled] }
+      confirmed: { allowedNext: [] }
+      cancelled: { allowedNext: [] }
+
+publicForm:
+  enabled: true
+  writableFields: [full_name, phone, email, enquiry_type, event_date, party_size, cuisine_preference, dietary_notes]
+  onSubmit:
+    setSource: web_form
+    setStatus: new
+    route: true
+    rateLimitPerMinute: 10
+
+whatsapp:
+  onCreate:
+    template: restaurant_enquiry_ack
+    variables: [full_name, enquiry_type]
+  onStageChange:
+    confirmed:
+      template: restaurant_booking_confirmed
+      variables: [full_name, event_date, party_size]

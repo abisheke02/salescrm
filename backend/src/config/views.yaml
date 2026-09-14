@@ -1,0 +1,139 @@
+# views.yaml — named, saved views per entity
+#
+# Pattern taken from the VisionNex HQ build (D:\vision).
+#
+# Why this earns its place: the generic list page can already filter and sort,
+# but a salesperson does not want to rebuild "my overdue follow-ups" every
+# morning. A saved view is that query, named, in config — so it is the same for
+# everyone, survives a browser change, and can be handed to a new hire on day
+# one instead of explained.
+#
+# Views are config, not code. A new view for a client is a few lines here.
+
+views:
+  # --- general-lead --------------------------------------------------------
+  - entity: general-lead
+    name: All leads
+    type: table
+    default: true
+    columns: [full_name, phone, email, source, status, owner_id, next_follow_up]
+    sort: created_at:desc
+
+  - entity: general-lead
+    name: Pipeline
+    type: kanban
+    groupBy: status
+    cardTitle: full_name
+    cardSubtitle: source
+    cardBadge: owner_id
+    sort: updated_at:desc
+
+  # --- gym-lead ------------------------------------------------------------
+  - entity: gym-lead
+    name: Pipeline
+    type: kanban
+    default: true
+    groupBy: status
+    cardTitle: full_name
+    cardSubtitle: interested_in
+    cardBadge: owner_id
+    sort: updated_at:desc
+
+  - entity: gym-lead
+    name: Trials this week
+    type: table
+    columns: [full_name, phone, interested_in, trial_date, status, owner_id]
+    filters:
+      - { field: trial_date, operator: this_week }
+      - { field: status, operator: in, value: [trial_booked, trial_done] }
+    sort: trial_date:asc
+
+  - entity: gym-lead
+    name: Overdue follow-ups
+    type: table
+    columns: [full_name, phone, status, next_follow_up, owner_id]
+    filters:
+      # Anything due before today and not yet closed. This is the view that
+      # actually stops leads rotting.
+      - { field: next_follow_up, operator: lt, value: "{{today}}" }
+      - { field: status, operator: not_in, value: [joined, lost] }
+    sort: next_follow_up:asc
+
+  - entity: gym-lead
+    name: My leads
+    type: table
+    columns: [full_name, phone, interested_in, status, next_follow_up]
+    filters:
+      # Resolved server-side from the session, never from a client-sent id.
+      - { field: owner_id, operator: eq, value: current_user }
+    sort: updated_at:desc
+
+  - entity: gym-lead
+    name: Unassigned
+    type: table
+    columns: [full_name, phone, source, created_at]
+    filters:
+      - { field: owner_id, operator: is_empty }
+    sort: created_at:asc
+
+  # --- restaurant-lead -----------------------------------------------------
+  - entity: restaurant-lead
+    name: Upcoming events
+    type: table
+    default: true
+    columns: [full_name, phone, enquiry_type, event_date, party_size, status]
+    filters:
+      - { field: event_date, operator: gte, value: "{{today}}" }
+      - { field: status, operator: not_in, value: [cancelled] }
+    sort: event_date:asc
+
+  - entity: restaurant-lead
+    name: Awaiting quote
+    type: table
+    columns: [full_name, phone, enquiry_type, event_date, party_size, owner_id]
+    filters:
+      - { field: status, operator: eq, value: contacted }
+    sort: event_date:asc
+
+  # --- real-estate-lead ----------------------------------------------------
+  - entity: real-estate-lead
+    name: Pipeline
+    type: kanban
+    default: true
+    groupBy: status
+    cardTitle: full_name
+    cardSubtitle: locality
+    cardBadge: owner_id
+    sort: updated_at:desc
+
+  - entity: real-estate-lead
+    name: Site visits scheduled
+    type: table
+    columns: [full_name, phone, property_type, locality, site_visit_date, owner_id]
+    filters:
+      - { field: site_visit_date, operator: gte, value: "{{today}}" }
+    sort: site_visit_date:asc
+
+  # --- campaign ------------------------------------------------------------
+  - entity: campaign
+    name: Active campaigns
+    type: table
+    default: true
+    columns: [name, channel, budget, start_date, end_date, status]
+    filters:
+      - { field: status, operator: eq, value: active }
+    sort: start_date:desc
+
+# Filter operator vocabulary supported by the query layer.
+# Taken verbatim from the VisionNex HQ engine, which already proved this set is
+# what real views need. The relative-date operators matter most: a view filtered
+# on a hardcoded date is stale the next morning.
+#
+#   eq, neq, contains, gt, lt, gte, lte, in, not_in,
+#   is_empty, not_empty, between,
+#   today, this_week, this_month, current_month, current_year,
+#   current_fy, current_fy_year, last_month, next_month, last_n_days,
+#   current_user
+#
+# `current_user` and `{{today}}` are resolved SERVER-SIDE at query time. A
+# client-supplied value for either is ignored.

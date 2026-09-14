@@ -1,0 +1,367 @@
+# CHANGELOG
+
+Dated log of what shipped. Newest first.
+
+Format: `## YYYY-MM-DD` → **Added** / **Changed** / **Fixed** / **Security**.
+
+---
+
+## 2026-09-14 (multi-user scenario, CSV import/export, UI pass)
+
+### Added — working
+- **Two-agent scenario in the seed data**: Karthik owns 8 leads, Divya 20, 4
+  unassigned, 32 total. `frontend/scripts/checkScope.ts` verifies it in 19
+  checks; `backend/tests/integration/multiUser.test.ts` does the same against
+  real SQL.
+- **CSV import** — four steps, and nothing is written until the last one:
+  upload/paste → map columns → review what WOULD happen → import. Duplicate
+  detection on normalized phone, per-row validation errors, and unsubscribed
+  contacts blocked. Ignored columns are named twice, never silently dropped.
+- **CSV export** — whatever the current filters show, scoped to the caller.
+  Headers are field names so an export can be edited and re-imported.
+- **Appearance**: light/dark mode, six brand themes, density toggle, all
+  persisted. Status colours deliberately do NOT change with the brand theme.
+- **Gradient sidebar**, one gradient per brand theme.
+- **Toasts** — create, save, delete, stage moves and exports were all silent
+  before. Errors stay up more than twice as long as successes.
+- **Mobile**: under 760px the lead table becomes cards and the sidebar collapses.
+- `src/env.ts` + `npm run db:check`.
+
+### Fixed — three scope leaks and two bugs
+- **The audit log leaked.** `listAudit()` returned the WHOLE log and the record
+  page filtered it in the browser, handing an agent the names on every record
+  they cannot see. Now scoped server-side; a non-manager may ask for one
+  record's history and only for a record in scope.
+- **Broadcast endpoints leaked.** Audience preview, delivery rows and the
+  consent list had no role check, so an agent could read names and numbers
+  across all owners. Admin/manager only now.
+- **Agents lost the leads they created.** Creating with Owner blank produced a
+  lead owned by nobody, which vanished from the creator's own list. Fixed on
+  both sides: `applyCreatorScope` in the backend, matching rule in the mock.
+- **`crud.create` never applied config defaults**, so a create that omitted
+  `status` or `source` failed validation as "required" even though the config
+  said what they should be. Added `applyDefaults`.
+- **Record ids collided under bulk insert** — `Date.now()` inside an import loop
+  produced duplicates. Now a counter.
+
+### Changed
+- Password minimum is configurable (`MIN_PASSWORD_LENGTH`) for local
+  development, with a **hard floor of 12 in production** that the variable can
+  only raise. Pinned by tests.
+- Local dev credentials set at the user's request. The value lives only in
+  `backend/.env`, which is gitignored. Note that an `@` in a password must be
+  percent-encoded as `%40` inside a connection URL, or it splits the host.
+
+### Found and fixed: the backend could not read .env at all
+No dotenv, no `--env-file`. `npm run dev`, `migrate` and the integration tests
+would all have reported "DATABASE_URL is not set" with it sitting right there.
+`src/env.ts` now loads it, and a real environment variable still wins over the
+file.
+
+---
+
+## 2026-09-09 (formula engine, lead routing, consent, integration tests)
+
+171 unit tests passing, up from 82. Plus 23 integration tests that run the
+moment a database is available.
+
+### Added — working, tested
+- **Formula engine** (`services/formulaEngine.ts`) — hand-written tokenizer,
+  recursive-descent parser and AST walker. Backs rule-based lead scoring.
+  **No eval, no Function, no vm.** Formulas are authored in the admin UI, which
+  makes them user input that runs on the server — the one place a lazy `eval`
+  turns a config screen into remote code execution. 36 tests, including
+  explicit proof that `require("fs")`, `process.env`, `constructor.constructor`,
+  bracket access, backticks and statement separators are all refused, and that
+  a function value in a record is never invoked.
+- **Lead routing** (`services/leadRouting.ts`) — round-robin, priority,
+  by_field, unassigned. Pure and testable; the caller persists the pointer.
+  24 tests covering wrap-around, stale pointers, capped owners, single owner,
+  and the case that must not lose a lead: **nobody available returns null with
+  a reason, never throws**.
+- **Consent** (`services/consent.ts`) — per-channel opt-in, permanent
+  unsubscribe, audience resolution, STOP-keyword detection, import rules.
+  38 tests. Notably: unsubscribe is checked FIRST and outranks a contradictory
+  opt-in flag; `isStopKeyword` matches the whole message, so "stop by the gym
+  tomorrow" does not unsubscribe a customer; an import grants no consent unless
+  it states a basis.
+
+### Added — integration tests (23, skipped without a database)
+`tests/integration/crud.test.ts` covers the SQL that unit tests cannot:
+jsonb round-trip, E.164 normalization on save, illegal transitions through the
+real update path, soft delete, partial unique index (a deleted phone can be
+reused; the same phone on a different entity is fine), audit rows for
+create/update/delete, pagination totals, and an injection attempt in the sort
+field falling back safely.
+
+The headline one: **an agent's list is filtered AND its total count is filtered**
+— a correct row list with a leaky count still tells an agent how many records
+exist that they cannot see.
+
+They skip with an explicit message when `TEST_DATABASE_URL` is unset, so the
+suite stays green on a machine without a database while making the gap visible.
+
+---
+
+## 2026-09-09 (backend core — first executable code)
+
+The backend stops being specifications. Toolchain, config engine, validation,
+transitions, RBAC, auth, CRUD, migrations and **82 passing unit tests**.
+
+### Added — working, tested
+- **Toolchain**: TypeScript, Express, pg, vitest. `npm test`, `npm run migrate`,
+  `npm run dev`.
+- **Config loader** (`config/index.ts`) — loads and validates the YAML bundle,
+  resolves `extends`, rejects a bundle at boot rather than half-working. Catches
+  circular inheritance, unknown lookup targets, transition rules naming stages
+  that do not exist, public-form fields that do not exist, and an
+  `engine_version` newer than the engine.
+- **Validation** (`services/validation.ts`) — THE validator, one copy for every
+  write path. Unknown fields rejected not dropped; cross-field rules; currency
+  objects unwrapped; E.164 phone normalization.
+- **Transitions** (`services/transitions.ts`) — enforced server-side, errors
+  name both stages and list what IS allowed. Creating directly into a terminal
+  stage is refused.
+- **RBAC** (`middleware/rbac.ts`) — all three layers. Row filters compile to
+  parameterized WHERE fragments; hidden fields stripped from row *and* jsonb
+  payload; hidden/readonly rejected on write.
+- **Auth** (`services/auth.ts`, `api/auth.ts`) — the gap flagged earlier.
+  bcrypt, JWT, login that does not leak which of email/password was wrong.
+- **CRUD** (`services/crud.ts`) and generic record routes.
+- **Schema** (`001_init.sql`) — one `records` table with promoted columns +
+  JSONB, append-only `audit_log`, per-entity phone uniqueness.
+
+### Fixed — a real bug the new loader found
+`gym-lead`, `restaurant-lead` and `real-estate-lead` each replace the parent's
+pipeline but **inherited `general-lead`'s `status` options**, so the select
+offered stages their pipelines do not have (`qualified`, `proposal`, `won`).
+Live in the running frontend: creating a gym lead offered non-existent stages.
+Fixed in all three YAMLs and mirrored into the frontend mock.
+
+This is precisely why boot-time cross-reference validation earns its place — the
+mock never validated, so the bug shipped invisibly.
+
+### Security
+- **No default passwords anywhere.** First admin gets a random password printed
+  once at first boot.
+- **JWT_SECRET has no fallback** — the server refuses to start without it, and
+  refuses the `.env.example` placeholder. A hardcoded fallback lets anyone mint
+  an admin token.
+- Login is timing-equalised: a bcrypt comparison runs even for an unknown email.
+- `requireAuth` is applied at the router, so a new route cannot forget it.
+
+### Test coverage (82 tests, all passing)
+`configLoader` 13 · `validation` 20 · `transitions` 17 · `rbac` 19 · `auth` 13
+
+---
+
+## 2026-09-09 (broadcasts — bulk WhatsApp + email)
+
+Answered a recurring client ask ("send this message to 1000 contacts", "send
+bulk emails") as a **separate module over the same contacts**, not a separate
+product and not part of the lead pipeline. Pipeline is one person over time; a
+broadcast is many people at once.
+
+### Added — working
+- **Broadcasts page** (`/broadcasts`): list with per-broadcast delivery stats,
+  composer, and a per-recipient delivery report.
+- **Audience resolution that tells the truth.** Shows `matched` vs `can be
+  sent`, and itemises the gap — no consent, unsubscribed, missing channel,
+  invalid format. "1,000 selected" is a lie if only 640 opted in.
+- **Sending-capacity cards** — WhatsApp tier remaining in the rolling 24h
+  window, quality rating, email domain authentication.
+- **Pre-send blocker checks**: unapproved/rejected template, exhausted tier,
+  low quality rating, unauthenticated sending domain. Blockers list *what to
+  fix*, not just "cannot send".
+- **Multi-window estimate** — an audience larger than the remaining tier says
+  "this will span N days" instead of silently failing.
+- **Consent model** with per-channel opt-in and permanent unsubscribe;
+  consent fields added to `general-lead` (v3).
+
+### Added — specs
+- `api/broadcasts.ts` — routes, Meta's sending rules, background-job design.
+- `services/consent.ts` — consent storage and the precedence rules.
+
+### The rules this encodes (Meta's, not ours)
+- Outside the 24-hour window only **pre-approved templates** may be sent.
+- A number's **messaging tier** caps unique recipients per rolling 24h.
+- **Opt-in is required** before messaging.
+- Blocks and reports drop the **quality rating**, which can cut the tier or get
+  the number restricted — that is the client's business phone number.
+- **An unsubscribe is permanent** and outranks any opt-in flag. Verified: opt-in
+  true + unsubscribed = excluded, on both channels.
+
+Thresholds change; the backend must read tier and quality from the Graph API at
+send time rather than hardcoding them.
+
+---
+
+## 2026-09-08 (ported from the VisionNex HQ build)
+
+Reviewed `D:\vision` — a running FastAPI + React config-driven engine with the
+same architecture this plan describes. Took the parts that apply to a lead CRM;
+left the ERP, HR and subscription domains alone.
+
+### Added — working
+- **Stage transition enforcement.** `pipeline.transitions.enforce` +
+  `allowedNext` on all five entities. Enforced in the write path, so the kanban,
+  the edit form, the importer and the capture API all inherit it. Kanban dims
+  and refuses illegal columns; the edit form offers only legal next stages;
+  terminal stages show a banner explaining why nothing is offered.
+- **Field-level permissions.** `permissions.fieldPermissions` per role:
+  `hidden` fields are stripped from the response server-side, `readonly` fields
+  are rejected on write.
+- **Row-level filters.** `permissions.filters` — generic filter clauses rather
+  than a hardcoded `scope` keyword, so a new scope rule is config, not code.
+- **Campaign entity** with lookup attribution from every lead type, so spend can
+  be judged per campaign rather than per bare source enum.
+
+### Added — config and specs
+- `config/_metadata.yaml` — bundle identity + `engine_version` boot gate.
+- `config/views.yaml` — named saved views (overdue follow-ups, my leads,
+  unassigned, trials this week) plus the relative-date filter operator set.
+- `config/workflows.yaml` — record_created / field_change / **scheduled** cron
+  triggers with `{{record.field}}` templating and `role:` recipients.
+- `config/_disabled_entities/` — park rather than delete.
+- `api/diagnostics.ts` — self-test endpoint spec.
+- `services/formulaEngine.ts` — calculated fields, backing rule-based lead
+  scoring without a separate scoring engine.
+- Field flags: `searchable`, `calculated` + `formula`, `lookup`.
+
+### Documented
+- The verification loop (TEST_PLAN 5.2b) — restart, diagnostics, real records,
+  hand-check, delete.
+- Seed-user pattern for SECURITY.md 4.1: `password_env`, never a password in a
+  committed file.
+- Currency as `{amount, currency}` objects — a shape that silently broke four
+  aggregation paths in the reference build.
+
+### Deliberately not taken
+Billing/invoicing (BRN, cutoff, holds), HR/people entities, student/employer
+placement, product/subscription management, Render deployment config, and the
+AI/semantic-search/vision-template features. All out of scope for a lead CRM —
+pulling them in turns a focused product into an ERP nobody asked for.
+
+---
+
+## 2026-09-08 (website lead capture API)
+
+### Added
+- **Website lead capture** (`/integrations/website`) — the third lead-capture
+  path: the client keeps their own site and form, and it POSTs JSON to our
+  endpoint. Page covers endpoint URL, API keys, the payload contract generated
+  from the entity config, copy-paste snippets (cURL / browser JS / Node / PHP),
+  a live test request, and a delivery log.
+- Publishable vs secret API keys, with per-key target entity, origin allowlist,
+  rate limit and optional HMAC requirement. Create and revoke from the UI.
+- Delivery log with realistic rejections (unknown field, validation, origin,
+  rate limit, revoked key) and expandable payloads.
+- Backend specs: `api/leadCapture.ts`, `services/apiKeys.ts`.
+- Provider manifest `config/integrations/website-api.yaml`.
+
+### Security
+- Publishable keys are create-only on one entity, require an origin allowlist at
+  creation, and are rate limited — a key in browser JavaScript is public by
+  construction, so it gets the narrowest possible powers.
+- Secret keys are server-side only and can require an HMAC signature over the
+  raw body with a timestamp window against replay.
+- Keys are stored hashed; the plaintext is shown exactly once at creation and
+  the dialog says so. A lost key is rotated, not recovered.
+- Unknown fields are rejected with a 400 **naming them**, never dropped —
+  silently swallowing `utm_source` is how a client believes data is being
+  captured when it is not.
+- `source`, `status` and `owner_id` are server-controlled and can never be sent
+  by a caller. The test-request panel has a checkbox to send `owner_id`
+  deliberately so the rejection can be seen rather than assumed.
+
+---
+
+## 2026-09-08 (integrations + forms)
+
+### Added
+- **Integrations** page (`/integrations`): provider catalog grouped by category,
+  connection status, connection details drawer with masked credentials,
+  copyable webhook URL, scopes, token expiry, test-connection and disconnect.
+- **Forms** page (`/forms`) in two tabs:
+  - *Hosted forms* — our own, built from a template or from scratch, with a
+    field builder, reorder, label/help overrides, settings, live preview
+    through the real DynamicForm, and an embed snippet.
+  - *Meta Instant Forms* — imported read-only from Lead Ads, with a field
+    mapping editor (Meta field → CRM field).
+- Six form templates across fitness, food, real estate and general.
+- Backend specs: `api/integrations.ts`, `api/whatsapp/leadAds.ts`,
+  `services/leadSourceRegistry.ts`, `models/Integration.ts`,
+  `models/FormDefinition.ts`.
+- Provider manifests as config: `config/integrations/meta-whatsapp.yaml`,
+  `config/integrations/meta-lead-ads.yaml`.
+- `types/integrations.ts` covering providers, connections, field mappings,
+  external forms, form definitions and templates.
+
+### Security
+- Secrets are masked everywhere in the UI; a masked value posted back means
+  "unchanged" and is never written literally — otherwise the first save after
+  opening the page would overwrite a live credential with dots.
+- Integrations are admin/manager only; write is admin only. An agent cannot
+  read a connection row at all, masked or not.
+- Form builder can only offer fields in the entity's
+  `publicForm.writableFields`. Blocked fields are listed with the reason, and
+  the save endpoint rejects them independently — hiding them in the UI alone
+  would not be a control.
+- Meta lead field mappings are restricted to the same writable set: an external
+  submission is untrusted exactly like a public form.
+- Database-level uniqueness on (external_form_id, crm_field) is specified so two
+  Meta fields cannot silently overwrite each other into one CRM field.
+
+### Notes
+- Meta Instant Forms **cannot be created or edited from the CRM** — the
+  Marketing API does not expose form authoring. They are built in Ads Manager;
+  we own the mapping only. The UI states this rather than implying otherwise.
+
+---
+
+## 2026-09-08 (later)
+
+### Added
+- Frontend toolchain in `frontend/`: Vite 6, React 18, TypeScript 5.6,
+  react-router-dom 6. `npm run dev` serves on http://localhost:5173.
+- Working config-driven UI: generic `EntityListPage` (list + kanban),
+  `RecordDetailPage`, `DynamicForm`, admin config viewer, reports, and the
+  public form route at `/f/:entityKey`.
+- Real `types/` definitions mirroring the entity config contract.
+- `mocks/` - in-memory stand-in for the Phase 1 API (entity configs, sandbox
+  seed data, validation, RBAC scope, audit log) so the frontend runs before the
+  backend exists. Delete once the real API is up; `services/api.ts` switches via
+  `USE_MOCK`.
+
+### Changed
+- `tsconfig.json` no longer references a composite `tsconfig.node.json`
+  (TS6310: a referenced project may not disable emit).
+
+### Security
+- Mock API enforces the real controls rather than being permissive: unknown
+  entity key rejected before lookup, server-side validation authoritative over
+  the form, RBAC scope `own` applied as a filter inside the API, public schema
+  limited to `publicForm.writableFields`, out-of-scope records return 404 not
+  403.
+- Seed data is fake throughout, using the unallocated +91 90000 0xxxx block so a
+  dev-side WhatsApp send cannot reach a real person (SECURITY.md 4.3).
+
+---
+
+## 2026-09-08
+
+### Added
+- Initial repository scaffold from the VisionNex CRM End-to-End Development,
+  Security & Testing Plan: full config-driven directory structure for
+  `frontend/`, `backend/`, `tests/`, `docs/`.
+- Standing reference docs: `SESSION_HANDOFF.md`, `IMPLEMENTATION_PLAN.md`,
+  `SECURITY.md`, `TEST_PLAN.md`, `CHANGELOG.md`.
+- Four entity configs: `gym-lead`, `restaurant-lead`, `real-estate-lead`,
+  `general-lead`.
+- Specification stubs for every backend api/service/model/middleware module and
+  every frontend component/page/feature module.
+
+### Security
+- `.gitignore` covering `*.env`, `*.db`, `*.sqlite`, `node_modules/`, `dist/`,
+  `logs/` and local data folders, per SECURITY.md 4.1.
+- `.env.example` committed with placeholders only — no real credentials.

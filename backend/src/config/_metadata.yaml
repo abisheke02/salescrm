@@ -1,0 +1,40 @@
+# _metadata.yaml — config bundle identity and version
+#
+# Pattern taken from the VisionNex HQ build (D:\vision), which proved its worth:
+# a client's whole configuration is a versioned bundle, not a pile of loose
+# files. When you are running five clients on one codebase, you need to know
+# which config version each is on and which engine version it needs.
+#
+# `engine_version` is a hard gate at boot. A config bundle written for a newer
+# engine must refuse to load rather than half-work — half-working config is how
+# a client's forms silently stop accepting a field.
+
+template_name: VisionNex CRM — base
+template_version: "1.0.0"
+engine_version: ">=1.0.0"
+
+description: >
+  Standalone CRM / lead-management configuration. Config-driven entities,
+  pipelines, roles and forms for Indian SMB verticals.
+
+author: VisionNex
+created_at: "2026-09-08"
+last_modified: "2026-09-08"
+
+tags:
+  - crm
+  - lead-management
+  - whatsapp
+
+# Per-client bundles are expected to be copies of this with entities added or
+# fields changed. Record which base they came from so an upgrade knows what
+# changed locally.
+derived_from: null
+
+notes: |
+  Contains: general/gym/restaurant/real-estate lead entities, campaign
+  attribution, hosted forms, Meta and website lead capture.
+
+  Deliberately NOT here (see docs/SESSION_HANDOFF.md): billing/invoicing,
+  HR/people entities, subscription management. Those belong to other products;
+  pulling them in would turn a focused CRM into an ERP nobody asked for.

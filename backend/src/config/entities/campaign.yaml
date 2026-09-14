@@ -1,0 +1,108 @@
+# campaign.yaml — marketing campaign attribution
+#
+# Taken from the VisionNex HQ build (D:\vision), where it earned its place:
+# tracks which channel and which campaign actually produced an enquiry, so ad
+# spend can be judged against paying customers instead of clicks.
+#
+# Leads reference this by lookup (`campaign` field on the lead entities). That
+# is what makes "cost per won lead by channel" answerable at all — a bare
+# `source` enum can only ever tell you "instagram", never which instagram
+# campaign, at what budget.
+
+key: campaign
+version: 1
+label: Campaign
+labelPlural: Campaigns
+icon: megaphone
+description: A marketing campaign, and the channel and budget behind it.
+
+fields:
+  - name: name
+    label: Campaign name
+    type: text
+    required: true
+    validation: { maxLength: 160 }
+    showInList: true
+    searchable: true
+
+  - name: channel
+    label: Channel
+    type: select
+    required: true
+    options: [website, instagram, facebook, whatsapp, google_ads, email, event, referral, print, other]
+    showInList: true
+
+  - name: budget
+    label: Budget
+    type: currency
+    required: false
+    showInList: true
+
+  - name: start_date
+    label: Start date
+    type: date
+    showInList: true
+
+  - name: end_date
+    label: End date
+    type: date
+
+  - name: status
+    label: Status
+    type: select
+    required: true
+    default: planned
+    options: [planned, active, paused, completed]
+    showInList: true
+    pipelineStage: true
+
+  - name: goal
+    label: Goal
+    type: textarea
+    validation: { maxLength: 2000 }
+
+  - name: notes
+    label: Notes
+    type: textarea
+    validation: { maxLength: 5000 }
+
+pipeline:
+  field: status
+  stages:
+    - { value: planned,   label: Planned,   color: slate }
+    - { value: active,    label: Active,    color: green }
+    - { value: paused,    label: Paused,    color: amber }
+    - { value: completed, label: Completed, color: blue, terminal: true }
+
+  # A campaign can be paused and resumed, unlike a lead pipeline. Transitions
+  # are still enforced so it cannot go straight from planned to completed.
+  transitions:
+    enforce: true
+    rules:
+      planned:   { allowedNext: [active] }
+      active:    { allowedNext: [paused, completed] }
+      paused:    { allowedNext: [active, completed] }
+      completed: { allowedNext: [] }
+
+views:
+  list:
+    defaultSort: { field: start_date, direction: desc }
+    pageSize: 25
+  kanban:
+    groupBy: status
+
+# Campaigns are internal. No public form writes to this entity.
+publicForm:
+  enabled: false
+  writableFields: []
+  onSubmit: {}
+
+permissions:
+  create: [admin, manager]
+  read:   [admin, manager, agent]
+  update: [admin, manager]
+  delete: [admin]
+  fieldPermissions:
+    # An agent may attribute a lead to a campaign without seeing the ad budget.
+    agent:
+      budget: hidden

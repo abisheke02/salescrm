@@ -1,0 +1,63 @@
+# meta-lead-ads.yaml — Facebook / Instagram Lead Ads (Instant Forms)
+#
+# Providers are config for the same reason entities are: adding one must not
+# mean writing a new page. The integrations UI renders entirely from these
+# manifests.
+#
+# IMPORTANT SCOPE NOTE: we can read Instant Forms and receive their submissions.
+# We CANNOT create or edit one — Meta does not expose form authoring through the
+# Marketing API. Forms are built in Ads Manager. Do not add a "create form"
+# capability here; it would be a button that cannot work.
+
+key: meta-lead-ads
+name: Lead Ads — Instant Forms
+vendor: Meta
+category: lead-source
+summary: >
+  Pull leads from Facebook and Instagram Instant Forms. The forms are built in
+  Meta Ads Manager; we import their fields and map them onto CRM fields.
+
+credentialKind: oauth
+hasWebhook: true
+isLeadSource: true
+
+capabilities:
+  - Discover Instant Forms on connected Pages
+  - Import form field definitions
+  - Receive each submission in real time via webhook
+  - Backfill recent leads on first connect
+
+# Rendered as the connection form. `secret` values never leave the server
+# unmasked; posting a masked value back means "unchanged".
+configFields:
+  - { name: page_id,            label: Facebook Page ID,           kind: text,     required: true }
+  - { name: page_name,          label: Page,                       kind: readonly }
+  - { name: instagram_account,  label: Linked Instagram account,   kind: readonly }
+  - { name: page_access_token,  label: Page access token,          kind: secret,   required: true }
+  - { name: app_secret,         label: App secret,                 kind: secret,   required: true }
+  - { name: verify_token,       label: Webhook verify token,       kind: secret,   required: true }
+
+# Listed in the UI so the external work is visible up front, rather than
+# discovered when leads silently fail to arrive.
+externalSteps:
+  - Connect the Facebook Page that runs the ads
+  - Grant leads_retrieval and pages_manage_ads permissions
+  - Subscribe the app to the Page leadgen webhook field
+  - Build the Instant Form in Meta Ads Manager — it cannot be created from here
+  - Map its fields to CRM fields before the first lead arrives
+
+webhook:
+  field: leadgen
+  # The webhook payload carries a leadgen_id, NOT the answers. The lead must be
+  # fetched from the Graph API with the Page token.
+  payloadCarriesAnswers: false
+  deduplicateOn: leadgen_id
+  signatureHeader: X-Hub-Signature-256
+
+# Both are external waits outside our control. Start them during Phase 1 so they
+# do not become the Phase 2 critical path.
+externalWaits:
+  - Meta business verification (1–2 weeks)
+  - App Review for leads_retrieval
+
+docsUrl: https://developers.facebook.com/docs/marketing-api/guides/lead-ads

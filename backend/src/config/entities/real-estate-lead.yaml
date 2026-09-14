@@ -1,0 +1,125 @@
+# real-estate-lead.yaml — real estate services vertical (Phase 5 template)
+# Longer cycle, site-visit driven, higher deal values.
+
+key: real-estate-lead
+version: 2
+label: Property Enquiry
+labelPlural: Property Enquiries
+icon: home
+description: Property buy/rent/sell enquiry.
+extends: general-lead
+
+fields:
+  # The parent's pipeline is replaced below, so the inherited `status`
+  # options must be replaced too — otherwise the select offers stages this
+  # pipeline does not have. The config loader rejects that mismatch.
+  - name: status
+    label: Status
+    type: select
+    required: true
+    default: new
+    options: [new, contacted, qualified, site_visit, negotiating, booked, lost]
+    showInList: true
+    pipelineStage: true
+
+  - name: intent
+    label: Intent
+    type: select
+    required: true
+    options: [buy, rent, sell, lease_out, investment]
+    showInList: true
+
+  - name: property_type
+    label: Property type
+    type: select
+    required: true
+    options: [apartment, independent_house, villa, plot, commercial, farmland]
+    showInList: true
+
+  - name: locality
+    label: Preferred locality
+    type: text
+    required: false
+    validation: { maxLength: 200 }
+    showInList: true
+
+  - name: budget_min
+    label: Budget from (INR)
+    type: number
+    required: false
+    validation: { min: 0, max: 1000000000 }
+
+  - name: budget_max
+    label: Budget to (INR)
+    type: number
+    required: false
+    validation: { min: 0, max: 1000000000 }
+    # Cross-field rule enforced server-side in crud.ts validation.
+    mustBeGreaterThanOrEqual: budget_min
+
+  - name: configuration
+    label: Configuration
+    type: select
+    required: false
+    options: ['1bhk', '2bhk', '3bhk', '4bhk', '5bhk_plus', 'not_applicable']
+
+  - name: possession_timeline
+    label: Possession timeline
+    type: select
+    required: false
+    options: [immediate, within_3_months, within_6_months, within_1_year, flexible]
+
+  - name: site_visit_date
+    label: Site visit date
+    type: date
+    required: false
+    showInList: true
+
+  - name: financing_needed
+    label: Home loan assistance needed
+    type: boolean
+    required: false
+    default: false
+
+pipeline:
+  field: status
+  stages:
+    - { value: new,             label: New,              color: slate }
+    - { value: contacted,       label: Contacted,        color: blue }
+    - { value: qualified,       label: Qualified,        color: indigo }
+    - { value: site_visit,      label: Site visit,       color: violet }
+    - { value: negotiating,     label: Negotiating,      color: amber }
+    - { value: booked,          label: Booked,           color: green, terminal: true }
+    - { value: lost,            label: Lost,             color: red,   terminal: true }
+
+  # Long cycle, and a site visit is the gate that matters: a property cannot be
+  # booked by someone who never saw it. Negotiating can loop back to a second
+  # site visit, which happens constantly in practice.
+  transitions:
+    enforce: true
+    rules:
+      new:         { allowedNext: [contacted, lost] }
+      contacted:   { allowedNext: [qualified, lost] }
+      qualified:   { allowedNext: [site_visit, lost] }
+      site_visit:  { allowedNext: [negotiating, qualified, lost] }
+      negotiating: { allowedNext: [booked, site_visit, lost] }
+      booked:      { allowedNext: [] }
+      lost:        { allowedNext: [] }
+
+publicForm:
+  enabled: true
+  writableFields: [full_name, phone, email, intent, property_type, locality, budget_min, budget_max, configuration, possession_timeline]
+  onSubmit:
+    setSource: web_form
+    setStatus: new
+    route: true
+    rateLimitPerMinute: 10
+
+whatsapp:
+  onCreate:
+    template: property_enquiry_ack
+    variables: [full_name, property_type, locality]
+  onStageChange:
+    site_visit:
+      template: property_site_visit_confirm
+      variables: [full_name, site_visit_date, locality]

@@ -1,0 +1,100 @@
+# gym-lead.yaml — fitness vertical (Phase 5 template)
+# Inherits the general-lead shape; adds membership-specific fields and a
+# trial-centric pipeline.
+
+key: gym-lead
+version: 2
+label: Gym Lead
+labelPlural: Gym Leads
+icon: dumbbell
+description: Fitness/gym membership enquiry.
+extends: general-lead
+
+fields:
+  # The parent's pipeline is replaced below, so the inherited `status`
+  # options must be replaced too — otherwise the select offers stages this
+  # pipeline does not have. The config loader rejects that mismatch.
+  - name: status
+    label: Status
+    type: select
+    required: true
+    default: new
+    options: [new, contacted, trial_booked, trial_done, negotiating, joined, lost]
+    showInList: true
+    pipelineStage: true
+
+  - name: interested_in
+    label: Interested in
+    type: select
+    required: true
+    options: [membership, personal_training, group_class, day_pass, corporate]
+    showInList: true
+
+  - name: preferred_timing
+    label: Preferred timing
+    type: select
+    required: false
+    options: [early_morning, morning, afternoon, evening, night]
+
+  - name: goal
+    label: Fitness goal
+    type: select
+    required: false
+    options: [weight_loss, muscle_gain, general_fitness, rehab, sports_specific]
+
+  - name: trial_date
+    label: Trial session date
+    type: date
+    required: false
+    showInList: true
+
+  - name: budget_monthly
+    label: Monthly budget (INR)
+    type: number
+    required: false
+    validation: { min: 0, max: 1000000 }
+
+pipeline:
+  field: status
+  stages:
+    - { value: new,          label: New,           color: slate }
+    - { value: contacted,    label: Contacted,     color: blue }
+    - { value: trial_booked, label: Trial booked,  color: violet }
+    - { value: trial_done,   label: Trial done,    color: indigo }
+    - { value: negotiating,  label: Negotiating,   color: amber }
+    - { value: joined,       label: Joined,        color: green, terminal: true }
+    - { value: lost,         label: Lost,          color: red,   terminal: true }
+
+  # Enforced server-side. A gym lead cannot reach `joined` without a trial
+  # actually having happened - which is the whole point of tracking the funnel.
+  # `lost` is reachable from any working stage, because people do go quiet.
+  transitions:
+    enforce: true
+    rules:
+      new:          { allowedNext: [contacted, lost] }
+      contacted:    { allowedNext: [trial_booked, negotiating, lost] }
+      trial_booked: { allowedNext: [trial_done, contacted, lost] }
+      trial_done:   { allowedNext: [negotiating, joined, lost] }
+      negotiating:  { allowedNext: [joined, lost] }
+      joined:       { allowedNext: [] }
+      lost:         { allowedNext: [] }
+
+publicForm:
+  enabled: true
+  writableFields: [full_name, phone, email, interested_in, preferred_timing, goal]
+  onSubmit:
+    setSource: web_form
+    setStatus: new
+    route: true
+    rateLimitPerMinute: 10
+
+# Phase 2. Templates must be pre-approved in the Meta Business Manager; the
+# `template` name here must match the approved template name exactly.
+whatsapp:
+  onCreate:
+    template: gym_lead_welcome
+    variables: [full_name, interested_in]
+  onStageChange:
+    trial_booked:
+      template: gym_trial_confirmation
+      variables: [full_name, trial_date]

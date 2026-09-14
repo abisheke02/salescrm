@@ -1,0 +1,57 @@
+# meta-whatsapp.yaml — WhatsApp Cloud API
+#
+# Built directly on Meta's Cloud API. NOT resold through AiSensy/Interakt — that
+# is a core product differentiator (IMPLEMENTATION_PLAN.md §1).
+
+key: meta-whatsapp
+name: WhatsApp Cloud API
+vendor: Meta
+category: messaging
+summary: >
+  Send and receive WhatsApp messages on your own business number, built directly
+  on the Meta Cloud API rather than resold through a BSP.
+
+credentialKind: oauth
+hasWebhook: true
+isLeadSource: true
+
+capabilities:
+  - Receive inbound messages as leads
+  - Send approved template messages
+  - Send session messages within the 24-hour window
+  - Delivery and read receipts
+
+configFields:
+  - { name: business_account_id, label: WhatsApp Business Account ID, kind: text,   required: true }
+  - { name: phone_number_id,     label: Phone Number ID,              kind: text,   required: true }
+  - { name: display_number,      label: Display number,               kind: readonly }
+  - { name: access_token,        label: Access token,                 kind: secret, required: true }
+  - { name: app_secret,          label: App secret,                   kind: secret, required: true }
+  - { name: verify_token,        label: Webhook verify token,         kind: secret, required: true }
+  - { name: api_version,         label: Graph API version,            kind: select, options: ['v21.0', 'v20.0', 'v19.0'] }
+
+externalSteps:
+  - Create a Meta app and add the WhatsApp product
+  - Complete Meta Business verification — 1–2 weeks, outside our control
+  - Add and verify the business phone number
+  - Submit message templates for approval before they can be sent
+  - Paste the callback URL and verify token into the app webhook settings
+
+webhook:
+  field: messages
+  payloadCarriesAnswers: true
+  deduplicateOn: message_id
+  signatureHeader: X-Hub-Signature-256
+  # Verify over the RAW body, before any JSON parser runs, with a timing-safe
+  # compare. See api/whatsapp/index.ts.
+  verifyRawBody: true
+
+# Meta's rule, not ours: outside a 24-hour session window only pre-approved
+# templates may be sent. The UI must surface this rather than failing at send.
+sessionWindowHours: 24
+
+externalWaits:
+  - Meta business verification (1–2 weeks)
+  - Message template approval (hours to days, per template)
+
+docsUrl: https://developers.facebook.com/docs/whatsapp/cloud-api

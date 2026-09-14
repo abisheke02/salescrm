@@ -1,0 +1,55 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Build output
+dist/
+build/
+.next/
+*.tsbuildinfo
+
+# Environment — NEVER commit real credentials (SECURITY.md 4.1)
+.env
+*.env
+!.env.example
+.env.local
+.env.*.local
+
+# Local databases — Postgres is the only supported DB; these are strays
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Local data / uploads / backups — may contain client data
+data/
+uploads/
+backups/
+tmp/
+*.dump
+*.sql.gz
+
+# Test + coverage artifacts
+coverage/
+.nyc_output/
+playwright-report/
+test-results/
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Backend build output
+backend/dist/
