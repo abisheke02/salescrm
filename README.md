@@ -4,8 +4,10 @@ Standalone CRM / lead-management SaaS. Separate product from FitNex and PlotNex.
 Targets the Indian SMB verticals VisionNex already serves: fitness, food and
 restaurant, events, retail/fashion, real estate services.
 
-> **Status: scaffold only.** Directory structure, reference docs and entity
-> configs exist. No executable code yet. See
+> **Status: backend core and generic UI working.** Records CRUD, auth, RBAC
+> and reports run against Postgres (237 tests passing). Public forms,
+> broadcasts, WhatsApp and import/export are still stubs or frontend mocks.
+> See [docs/PHASE0_STATUS.md](docs/PHASE0_STATUS.md) and
 > [docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md) for exactly where things
 > stand.
 
