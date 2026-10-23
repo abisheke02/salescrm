@@ -4,7 +4,7 @@ Read this first at the start of every session. Update it at the end of every
 session. Sections: current state → in-progress → known issues → next steps →
 open questions.
 
-**Last updated:** 2026-09-14 (stack live end to end; admin seeding fixed)
+**Last updated:** 2026-09-15 (reports live and scoped; Reports crash fixed)
 
 ---
 
@@ -15,15 +15,15 @@ PostgreSQL (5440). Sign-in is real. The old "Acting as" role switcher is gone:
 the role comes from a token the server signs and re-checks on every request.
 
 **Live against the database:** entities, schema, record list/get/create/update/
-delete, users, record history, sign-in.
+delete, users, record history, reports, sign-in.
 
 **Still on the in-memory mock** (no backend yet; marked in
 `frontend/src/services/api.ts`): forms, broadcasts, integrations, website
-capture console, public form submission, CSV import/export, reports, and the
+capture console, public form submission, CSV import/export, and the
 admin page's full audit log.
 
-`cd crm/backend && npm test` → **229 passing across 12 files**: 185 unit tests
-and 44 integration tests against real SQL.
+`cd crm/backend && npm test` → **237 passing across 13 files**: 185 unit tests
+and 52 integration tests against real SQL.
 
 Backend: 18 of 40 source files implemented; the rest are specification stubs.
 
