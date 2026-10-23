@@ -1,0 +1,31 @@
+# navigation.yaml - the sidebar, per role.
+#
+# The server resolves this against the signed-in user's role and returns only
+# what that role may see, so the frontend renders a list and decides nothing.
+# Hiding a link is a convenience, not a control: every route behind it is still
+# checked by RBAC on the server (SECURITY.md 4.4).
+#
+# Item types:
+#   entities     - expands to one link per entity the role may read
+#                  (its permissions.read), labelled with labelPlural.
+#   publicForms  - one new-tab link per entity with publicForm.enabled.
+#   link         - a fixed page. `roles` is required: default deny.
+#
+# Rename a group or reorder items here; no code change, no frontend edit.
+
+groups:
+  - label: Sales
+    items:
+      - type: entities
+
+  - label: Workspace
+    items:
+      - { type: link, label: Reports,      path: /reports,      roles: [admin, manager, agent] }
+      - { type: link, label: Forms,        path: /forms,        roles: [admin, manager] }
+      - { type: link, label: Broadcasts,   path: /broadcasts,   roles: [admin, manager] }
+      - { type: link, label: Integrations, path: /integrations, roles: [admin] }
+      - { type: link, label: Admin,        path: /admin,        roles: [admin] }
+
+  - label: Live public forms
+    items:
+      - type: publicForms

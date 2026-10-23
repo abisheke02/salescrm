@@ -10,10 +10,11 @@
  */
 
 import { Router, type Request, type Response, type NextFunction } from 'express';
-import { getEntity, listEntities } from '../config/index.js';
+import { getEntity, getRegistry, listEntities } from '../config/index.js';
 import { query } from '../db/index.js';
 import { schemaForActor, type Actor } from '../middleware/rbac.js';
 import * as crud from '../services/crud.js';
+import { buildNavigation } from '../services/navigation.js';
 
 export const recordsRouter: Router = Router();
 
@@ -37,6 +38,12 @@ recordsRouter.get('/entities', (req, res) => {
     .filter((c) => c.permissions.read.includes(actor.role))
     .map((c) => schemaForActor(c, actor));
   res.json(readable);
+});
+
+/** The sidebar for the signed-in role. Declared before /:entity routes. */
+recordsRouter.get('/navigation', (req, res) => {
+  const { navigation } = getRegistry();
+  res.json(navigation ? buildNavigation(navigation, listEntities(), actorOf(req).role) : []);
 });
 
 /**

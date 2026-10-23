@@ -6,6 +6,24 @@ Format: `## YYYY-MM-DD` → **Added** / **Changed** / **Fixed** / **Security**.
 
 ---
 
+## 2026-10-23 (Role-based sidebar)
+
+### Added
+- `config/navigation.yaml` defines the sidebar: groups, links and the roles that
+  see them. Validated at boot (unknown item type, link without roles or with a
+  relative path all stop startup).
+- `GET /api/navigation` returns the sidebar resolved for the signed-in role.
+  Default deny: a role not named on a link does not get it.
+
+### Changed
+- The sidebar is rendered from that response instead of being hardcoded in
+  `App.tsx`. The "Entities" group is now "Sales", and the per-entity version
+  badges and "v0.1 scaffold" label are gone.
+- Agents no longer see Forms, Broadcasts, Integrations or Admin links. This is
+  display only; the routes behind them are still enforced by RBAC.
+
+---
+
 ## 2026-09-15 (Reports page crash)
 
 ### Fixed

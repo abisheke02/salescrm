@@ -133,6 +133,19 @@ export interface WhatsAppConfig {
   onStageChange?: Record<string, WhatsAppHook>;
 }
 
+/** One sidebar link, already filtered for the signed-in role by the server. */
+export interface NavLink {
+  label: string;
+  path: string;
+  /** Customer-facing page outside the CRM shell: open in a new tab. */
+  external?: boolean;
+}
+
+export interface NavGroup {
+  label: string;
+  links: NavLink[];
+}
+
 export interface EntityConfig {
   key: string;
   version: number;

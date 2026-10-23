@@ -21,6 +21,7 @@ import {
   type BundleMetadata,
   type EntityConfig,
   type FieldConfig,
+  type NavigationConfig,
 } from './types.js';
 
 const KNOWN_FIELD_TYPES = new Set([
@@ -52,6 +53,7 @@ const RESERVED_FIELD_NAMES = new Set([
 export interface Registry {
   entities: Map<string, EntityConfig>;
   metadata?: BundleMetadata;
+  navigation?: NavigationConfig;
 }
 
 let registry: Registry = { entities: new Map() };
@@ -234,6 +236,39 @@ export function resolveExtends(
   };
 }
 
+// --- navigation ------------------------------------------------------------
+
+const NAV_ITEM_TYPES = new Set(['entities', 'publicForms', 'link']);
+
+/** Same fail-fast rule as entities: a typo here must not become a missing menu. */
+export function validateNavigation(nav: NavigationConfig): void {
+  if (!nav || !Array.isArray(nav.groups) || nav.groups.length === 0) {
+    throw new ConfigError('navigation.yaml: needs a non-empty "groups" list');
+  }
+  for (const group of nav.groups) {
+    if (!group.label) throw new ConfigError('navigation.yaml: a group is missing "label"');
+    if (!Array.isArray(group.items) || group.items.length === 0) {
+      throw new ConfigError(`navigation.yaml: group "${group.label}" has no items`);
+    }
+    for (const item of group.items) {
+      if (!NAV_ITEM_TYPES.has(item.type)) {
+        throw new ConfigError(
+          `navigation.yaml: group "${group.label}" has an unknown item type "${item.type}"`,
+        );
+      }
+      if (item.type !== 'link') continue;
+      const where = `navigation.yaml: link "${item.label ?? '?'}" in "${group.label}"`;
+      if (!item.label) throw new ConfigError(`${where} is missing "label"`);
+      if (typeof item.path !== 'string' || !item.path.startsWith('/')) {
+        throw new ConfigError(`${where} needs a "path" starting with "/"`);
+      }
+      if (!Array.isArray(item.roles) || item.roles.length === 0) {
+        throw new ConfigError(`${where} needs a non-empty "roles" list`);
+      }
+    }
+  }
+}
+
 // --- loading ---------------------------------------------------------------
 
 export function loadConfig(configDir: string): Registry {
@@ -283,7 +318,18 @@ export function loadConfig(configDir: string): Registry {
     assertEngineSupported(metadata);
   }
 
-  registry = { entities: resolved, metadata };
+  let navigation: NavigationConfig | undefined;
+  const navPath = join(configDir, 'navigation.yaml');
+  if (existsSync(navPath)) {
+    try {
+      navigation = parse(readFileSync(navPath, 'utf8')) as NavigationConfig;
+    } catch (err) {
+      throw new ConfigError(`navigation.yaml: not valid YAML - ${(err as Error).message}`);
+    }
+    validateNavigation(navigation);
+  }
+
+  registry = { entities: resolved, metadata, navigation };
   return registry;
 }
 

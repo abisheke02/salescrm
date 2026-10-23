@@ -126,3 +126,30 @@ export class ConfigError extends Error {
     this.name = 'ConfigError';
   }
 }
+
+export type NavigationItemConfig =
+  | { type: 'entities' }
+  | { type: 'publicForms' }
+  | { type: 'link'; label: string; path: string; roles: string[] };
+
+export interface NavigationGroupConfig {
+  label: string;
+  items: NavigationItemConfig[];
+}
+
+export interface NavigationConfig {
+  groups: NavigationGroupConfig[];
+}
+
+/** One resolved sidebar link, as sent to the client. */
+export interface NavLink {
+  label: string;
+  path: string;
+  /** Opens in a new tab: customer-facing pages live outside the CRM shell. */
+  external?: boolean;
+}
+
+export interface NavGroup {
+  label: string;
+  links: NavLink[];
+}

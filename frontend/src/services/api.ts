@@ -39,6 +39,7 @@ import type {
   Delivery,
   CrmRecord,
   EntityConfig,
+  NavGroup,
   ExternalForm,
   FieldMapping,
   FormDefinition,
@@ -85,6 +86,10 @@ export const api = {
 
   listEntities(): Promise<EntityConfig[]> {
     return request<EntityConfig[]>('/entities');
+  },
+
+  getNavigation(): Promise<NavGroup[]> {
+    return request<NavGroup[]>('/navigation');
   },
 
   async getSchema(entityKey: string): Promise<EntityConfig> {
