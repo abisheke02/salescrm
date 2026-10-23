@@ -447,7 +447,7 @@ function coerceImportValue(field: FieldConfig, raw: string): unknown {
 
 // --- API surface -----------------------------------------------------------
 
-export const mockServer = {
+const mockServerImpl = {
   listEntities(): Promise<EntityConfig[]> {
     return delay(entityConfigs.filter((c) => can(c, 'read')));
   },
@@ -1647,3 +1647,34 @@ export const mockServer = {
     );
   },
 };
+
+/**
+ * Every mock method, made async-safe.
+ *
+ * The methods above call fail() - a plain `throw` - before they return a
+ * promise. A synchronous throw escapes `.then().catch()` entirely, so any page
+ * that asked the mock about something it did not know crashed outright. That
+ * is exactly what took the Reports page down once the entity list started
+ * coming from the real API, which knows about `campaign` and the mock does not.
+ *
+ * Wrapped here, once, so a throw always becomes a rejected promise and lands in
+ * the caller's .catch() like a real HTTP failure would.
+ */
+function asyncSafe<T extends object>(impl: T): T {
+  const safe: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(impl)) {
+    safe[key] =
+      typeof value === 'function'
+        ? (...args: unknown[]) => {
+            try {
+              return (value as (...a: unknown[]) => unknown).apply(impl, args);
+            } catch (err) {
+              return Promise.reject(err);
+            }
+          }
+        : value;
+  }
+  return safe as T;
+}
+
+export const mockServer = asyncSafe(mockServerImpl);

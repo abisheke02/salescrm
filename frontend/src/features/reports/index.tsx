@@ -11,7 +11,7 @@
 
 import { useEffect, useState } from 'react';
 import { humanize } from '../../components/DynamicForm';
-import { api } from '../../services/api';
+import { api, errorMessage } from '../../services/api';
 import type { EntityConfig } from '../../types';
 
 interface StageRow {
@@ -25,18 +25,33 @@ export default function ReportsPage() {
   const [selected, setSelected] = useState('');
   const [stages, setStages] = useState<StageRow[]>([]);
   const [sources, setSources] = useState<{ source: string; count: number }[]>([]);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.listEntities().then((list) => {
-      setConfigs(list);
-      setSelected((current) => current || list[0]?.key || '');
-    });
+    api
+      .listEntities()
+      .then((list) => {
+        setConfigs(list);
+        setSelected((current) => current || list[0]?.key || '');
+      })
+      .catch((err) => setError(errorMessage(err)));
   }, []);
 
   useEffect(() => {
     if (!selected) return;
-    api.pipelineReport(selected).then(setStages);
-    api.sourceReport(selected).then(setSources);
+    setError(null);
+    // Both counts come from one entity; show whichever arrives, and say so if
+    // either fails rather than leaving a half-empty page with no explanation.
+    Promise.all([api.pipelineReport(selected), api.sourceReport(selected)])
+      .then(([stageRows, sourceRows]) => {
+        setStages(stageRows);
+        setSources(sourceRows);
+      })
+      .catch((err) => {
+        setStages([]);
+        setSources([]);
+        setError(errorMessage(err));
+      });
   }, [selected]);
 
   const config = configs.find((c) => c.key === selected);
@@ -56,6 +71,8 @@ export default function ReportsPage() {
           <p>Aggregated server-side and filtered by your RBAC scope.</p>
         </div>
       </div>
+
+      {error && <div className="banner error">{error}</div>}
 
       <div className="toolbar">
         {configs.map((entity) => (

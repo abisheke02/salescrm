@@ -83,6 +83,27 @@ recordsRouter.get('/:entity', async (req, res, next) => {
   }
 });
 
+/** Aggregated in SQL and scoped to the caller - never computed in the browser. */
+recordsRouter.get('/:entity/reports/pipeline', async (req, res, next) => {
+  try {
+    const config = requireEntity(req, res);
+    if (!config) return;
+    res.json(await crud.pipelineCounts(config, actorOf(req)));
+  } catch (err) {
+    next(err);
+  }
+});
+
+recordsRouter.get('/:entity/reports/sources', async (req, res, next) => {
+  try {
+    const config = requireEntity(req, res);
+    if (!config) return;
+    res.json(await crud.sourceCounts(config, actorOf(req)));
+  } catch (err) {
+    next(err);
+  }
+});
+
 recordsRouter.get('/:entity/:id', async (req, res, next) => {
   try {
     const config = requireEntity(req, res);

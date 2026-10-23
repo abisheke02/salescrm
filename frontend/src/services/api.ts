@@ -330,12 +330,14 @@ export const api = {
     return USE_MOCK ? mockServer.deleteForm(id) : notImplemented();
   },
 
-  pipelineReport(entityKey: string) {
-    return USE_MOCK ? mockServer.pipelineReport(entityKey) : notImplemented();
+  /** LIVE: counted in SQL and scoped to the signed-in user. */
+  pipelineReport(entityKey: string): Promise<{ stage: string; label: string; count: number }[]> {
+    return request(`/${entityKey}/reports/pipeline`);
   },
 
-  sourceReport(entityKey: string) {
-    return USE_MOCK ? mockServer.sourceReport(entityKey) : notImplemented();
+  /** LIVE: counted in SQL and scoped to the signed-in user. */
+  sourceReport(entityKey: string): Promise<{ source: string; count: number }[]> {
+    return request(`/${entityKey}/reports/sources`);
   },
 };
 

@@ -6,6 +6,25 @@ Format: `## YYYY-MM-DD` → **Added** / **Changed** / **Fixed** / **Security**.
 
 ---
 
+## 2026-09-15 (Reports page crash)
+
+### Fixed
+- **`/reports` crashed with "Uncaught Object".** The entity list came from the
+  real API (which includes `campaign`) while the counts came from the mock
+  (which does not). The mock threw synchronously for the unknown entity, so the
+  error escaped `.then()` and hit React Router's error boundary.
+- The page now shows an error banner instead of dying if a report fails.
+- The mock wraps every method so a throw becomes a rejected promise; no other
+  page can crash the same way while modules are still on the mock.
+- Added a favicon (the 404 in the console).
+
+### Added
+- `GET /api/:entity/reports/pipeline` and `/reports/sources`. They are counted
+  in SQL with the same row scope as the list, so an agent's report covers only
+  their own leads. Records in a stage the config no longer has are counted as
+  `_other`, not dropped. 8 integration tests, including "report total equals
+  list total for every role".
+
 ## 2026-09-14 (stack live end to end: database, API, sign-in)
 
 ### Added

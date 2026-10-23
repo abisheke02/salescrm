@@ -363,3 +363,80 @@ export async function remove(
 
   await audit(actor, 'delete', config.key, id, `Deleted ${config.label} "${existing.full_name}"`);
 }
+
+// --- reports ---------------------------------------------------------------
+
+/**
+ * The WHERE clause every report uses: this entity, not deleted, and the
+ * caller's row scope. Built the same way as list(), so a report can never count
+ * a record the same user could not see in the list.
+ */
+function scopedWhere(config: EntityConfig, actor: Actor): { text: string; values: unknown[] } {
+  const clauses = ['entity_key = $1', 'deleted_at IS NULL'];
+  const values: unknown[] = [config.key];
+  const scope = rowFilterSql(config, actor, 2);
+  if (scope.text) {
+    clauses.push(scope.text);
+    values.push(...scope.values);
+  }
+  return { text: clauses.join(' AND '), values };
+}
+
+export interface StageCount {
+  stage: string;
+  label: string;
+  count: number;
+}
+
+/**
+ * Records per pipeline stage, in pipeline order, including stages with none.
+ *
+ * Records whose status is no longer in the pipeline - left behind by a config
+ * change - are counted under `_other` rather than dropped. A report whose total
+ * quietly shrinks after someone edits the config is worse than one that says
+ * "these don't fit any more".
+ */
+export async function pipelineCounts(config: EntityConfig, actor: Actor): Promise<StageCount[]> {
+  assertCan(config, 'read', actor);
+  const where = scopedWhere(config, actor);
+
+  const result = await query<{ status: string | null; count: string }>(
+    `SELECT status, count(*)::text AS count FROM records WHERE ${where.text} GROUP BY status`,
+    where.values,
+  );
+
+  const byStatus = new Map(result.rows.map((r) => [r.status ?? '', Number(r.count)]));
+  const rows: StageCount[] = config.pipeline.stages.map((stage) => ({
+    stage: stage.value,
+    label: stage.label,
+    count: byStatus.get(stage.value) ?? 0,
+  }));
+
+  const known = new Set(config.pipeline.stages.map((s) => s.value));
+  const other = [...byStatus.entries()]
+    .filter(([status]) => !known.has(status))
+    .reduce((sum, [, n]) => sum + n, 0);
+  if (other > 0) {
+    rows.push({ stage: '_other', label: 'Other (not in current pipeline)', count: other });
+  }
+
+  return rows;
+}
+
+/** Records per source, largest first. Same scope as everything else. */
+export async function sourceCounts(
+  config: EntityConfig,
+  actor: Actor,
+): Promise<{ source: string; count: number }[]> {
+  assertCan(config, 'read', actor);
+  const where = scopedWhere(config, actor);
+
+  const result = await query<{ source: string; count: string }>(
+    `SELECT COALESCE(NULLIF(source, ''), 'unknown') AS source, count(*)::text AS count
+     FROM records WHERE ${where.text}
+     GROUP BY 1 ORDER BY count(*) DESC, 1`,
+    where.values,
+  );
+
+  return result.rows.map((r) => ({ source: r.source, count: Number(r.count) }));
+}
