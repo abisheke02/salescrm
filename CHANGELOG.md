@@ -20,6 +20,9 @@ Format: `## YYYY-MM-DD` → **Added** / **Changed** / **Fixed** / **Security**.
   Default deny: a role not named on a link does not get it.
 
 ### Changed
+- Sidebar groups are now Home, Sales, Marketing, Performance and Settings. The
+  live public form links moved under Marketing. Billing and Help are left out
+  until those screens exist.
 - The sidebar is rendered from that response instead of being hardcoded in
   `App.tsx`. The "Entities" group is now "Sales", and the per-entity version
   badges and "v0.1 scaffold" label are gone.

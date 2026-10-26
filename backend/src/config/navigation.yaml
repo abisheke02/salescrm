@@ -13,20 +13,29 @@
 #
 # Rename a group or reorder items here; no code change, no frontend edit.
 
+# Billing and Help are planned groups with no screens yet. Add them here when
+# the pages exist; a group with nothing visible to a role is not shown.
+
 groups:
-  - label: Sales
+  - label: Home
     items:
       - { type: link, label: Dashboard, path: /dashboard, roles: [admin, manager, agent] }
+
+  - label: Sales
+    items:
       - type: entities
 
-  - label: Workspace
+  - label: Marketing
     items:
-      - { type: link, label: Reports,      path: /reports,      roles: [admin, manager, agent] }
-      - { type: link, label: Forms,        path: /forms,        roles: [admin, manager] }
-      - { type: link, label: Broadcasts,   path: /broadcasts,   roles: [admin, manager] }
+      - { type: link, label: Forms,      path: /forms,      roles: [admin, manager] }
+      - { type: link, label: Broadcasts, path: /broadcasts, roles: [admin, manager] }
+      - type: publicForms
+
+  - label: Performance
+    items:
+      - { type: link, label: Reports, path: /reports, roles: [admin, manager, agent] }
+
+  - label: Settings
+    items:
       - { type: link, label: Integrations, path: /integrations, roles: [admin] }
       - { type: link, label: Admin,        path: /admin,        roles: [admin] }
-
-  - label: Live public forms
-    items:
-      - type: publicForms

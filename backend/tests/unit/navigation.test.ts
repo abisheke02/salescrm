@@ -14,21 +14,34 @@ function shipped() {
 }
 
 describe('navigation - the shipped config', () => {
-  it('loads and names the entity group "Sales"', () => {
-    const { nav } = shipped();
-    expect(nav.groups[0].label).toBe('Sales');
+  it('groups the sidebar as Home, Sales, Marketing, Performance, Settings', () => {
+    const { nav, entities } = shipped();
+    expect(buildNavigation(nav, entities, 'admin').map((g) => g.label)).toEqual([
+      'Home',
+      'Sales',
+      'Marketing',
+      'Performance',
+      'Settings',
+    ]);
   });
 
-  it('shows an admin every workspace link', () => {
+  it('shows an admin every link outside the lead types', () => {
     const { nav, entities } = shipped();
-    const workspace = buildNavigation(nav, entities, 'admin').find((g) => g.label === 'Workspace')!;
-    expect(workspace.links.map((l) => l.path)).toEqual([
-      '/reports',
-      '/forms',
-      '/broadcasts',
-      '/integrations',
-      '/admin',
-    ]);
+    const groups = buildNavigation(nav, entities, 'admin');
+    const paths = (label: string) => groups.find((g) => g.label === label)!.links.map((l) => l.path);
+    expect(paths('Home')).toEqual(['/dashboard']);
+    expect(paths('Performance')).toEqual(['/reports']);
+    expect(paths('Settings')).toEqual(['/integrations', '/admin']);
+    expect(paths('Marketing').slice(0, 2)).toEqual(['/forms', '/broadcasts']);
+  });
+
+  it('hides the Settings group entirely from an agent', () => {
+    const { nav, entities } = shipped();
+    const labels = buildNavigation(nav, entities, 'agent').map((g) => g.label);
+    expect(labels).not.toContain('Settings');
+    // Agents still see the live public form links, but not the Forms or Broadcasts consoles.
+    const marketing = buildNavigation(nav, entities, 'agent').find((g) => g.label === 'Marketing')!;
+    expect(marketing.links.every((l) => l.external)).toBe(true);
   });
 
   it('hides admin-only pages from an agent', () => {
@@ -46,9 +59,10 @@ describe('navigation - the shipped config', () => {
 
   it('marks public form links as opening in a new tab', () => {
     const { nav, entities } = shipped();
-    const forms = buildNavigation(nav, entities, 'admin').find((g) => g.label === 'Live public forms');
-    expect(forms?.links.length).toBeGreaterThan(0);
-    expect(forms!.links.every((l) => l.external && l.path.startsWith('/f/'))).toBe(true);
+    const marketing = buildNavigation(nav, entities, 'admin').find((g) => g.label === 'Marketing')!;
+    const external = marketing.links.filter((l) => l.external);
+    expect(external.length).toBeGreaterThan(0);
+    expect(external.every((l) => l.path.startsWith('/f/'))).toBe(true);
   });
 });
 
