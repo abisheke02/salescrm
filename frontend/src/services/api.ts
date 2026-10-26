@@ -39,6 +39,7 @@ import type {
   Delivery,
   CrmRecord,
   DashboardData,
+  FollowUp,
   EntityConfig,
   NavGroup,
   ExternalForm,
@@ -87,6 +88,10 @@ export const api = {
 
   listEntities(): Promise<EntityConfig[]> {
     return request<EntityConfig[]>('/entities');
+  },
+
+  getFollowUps(): Promise<FollowUp[]> {
+    return request<FollowUp[]>('/followups');
   },
 
   getDashboard(): Promise<DashboardData> {

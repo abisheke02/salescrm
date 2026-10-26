@@ -133,6 +133,18 @@ export interface WhatsAppConfig {
   onStageChange?: Record<string, WhatsAppHook>;
 }
 
+export interface FollowUp {
+  id: string;
+  entityKey: string;
+  entityLabel: string;
+  full_name: string;
+  phone: string;
+  status: string;
+  owner_id: string | null;
+  /** YYYY-MM-DD */
+  next_follow_up: string;
+}
+
 export interface DashboardCounts {
   total: number;
   open: number;

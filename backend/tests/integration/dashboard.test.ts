@@ -103,3 +103,68 @@ run('dashboard against a real database', () => {
     expect(s.won).toBe(1);
   });
 });
+
+run('follow-ups against a real database', () => {
+  let priya: TestUser;
+  let karthik: TestUser;
+  let divya: TestUser;
+
+  const gym = () => getEntity('gym-lead')!;
+  const as = (u: TestUser): Actor & { name?: string } => ({ id: u.id, role: u.role, name: u.name });
+
+  let phone = 9001;
+  async function lead(owner: TestUser, followUp: string | null, closed = false) {
+    phone += 1;
+    const created = await crud.create(gym(), as(priya), {
+      full_name: `Lead ${phone}`,
+      phone: `+91900000${phone}`,
+      interested_in: 'membership',
+      status: 'new',
+      source: 'web_form',
+      owner_id: owner.id,
+      ...(followUp ? { next_follow_up: followUp } : {}),
+    });
+    if (closed) await query("UPDATE records SET status = 'lost' WHERE id = $1", [created.id]);
+    return created;
+  }
+
+  beforeAll(async () => {
+    await setupDatabase();
+  }, 60_000);
+
+  afterAll(async () => {
+    await teardownDatabase();
+  });
+
+  beforeEach(async () => {
+    await truncateAll();
+    phone = 9001;
+    priya = await createUser('priya@test.local', 'manager', 'Priya');
+    karthik = await createUser('karthik@test.local', 'agent', 'Karthik');
+    divya = await createUser('divya@test.local', 'agent', 'Divya');
+
+    await lead(karthik, day(-2)); // overdue
+    await lead(karthik, day(0)); // today
+    await lead(karthik, day(3)); // this week
+    await lead(karthik, day(30)); // too far out
+    await lead(karthik, null); // no date
+    await lead(karthik, day(-1), true); // closed: never listed
+    await lead(divya, day(1));
+  }, 60_000);
+
+  it('lists overdue, today and the next 7 days, soonest first', async () => {
+    const rows = await crud.followUps(gym(), as(priya));
+    expect(rows.map((r) => r.next_follow_up)).toEqual([day(-2), day(0), day(1), day(3)]);
+  });
+
+  it('leaves out closed, undated and far-off leads', async () => {
+    const rows = await crud.followUps(gym(), as(priya));
+    expect(rows).toHaveLength(4);
+  });
+
+  it("shows an agent only their own", async () => {
+    const rows = await crud.followUps(gym(), as(karthik));
+    expect(rows.map((r) => r.next_follow_up)).toEqual([day(-2), day(0), day(3)]);
+    expect(rows.every((r) => r.owner_id === karthik.id)).toBe(true);
+  });
+});

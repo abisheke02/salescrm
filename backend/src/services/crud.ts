@@ -502,3 +502,56 @@ export async function dashboardSummary(
     dueToday: Number(row.due_today),
   };
 }
+
+export interface FollowUp {
+  id: string;
+  entityKey: string;
+  full_name: string;
+  phone: string;
+  status: string;
+  owner_id: string | null;
+  /** YYYY-MM-DD */
+  next_follow_up: string;
+}
+
+/**
+ * Open records with a follow-up date up to `daysAhead` days out, overdue ones
+ * included, soonest first. Same row scope and hidden-field rules as list(), so
+ * a role never gets a name or phone number it could not see in the list.
+ */
+export async function followUps(
+  config: EntityConfig,
+  actor: Actor,
+  daysAhead = 7,
+): Promise<FollowUp[]> {
+  assertCan(config, 'read', actor);
+  const where = scopedWhere(config, actor);
+
+  const terminal = config.pipeline.stages.filter((s) => s.terminal).map((s) => s.value);
+  const n = where.values.length;
+
+  const result = await query<RecordRow & { follow_up_date: string }>(
+    `SELECT *, to_char(next_follow_up, 'YYYY-MM-DD') AS follow_up_date
+     FROM records
+     WHERE ${where.text}
+       AND next_follow_up IS NOT NULL
+       AND next_follow_up <= CURRENT_DATE + $${n + 1}::int
+       AND (status IS NULL OR status <> ALL($${n + 2}))
+     ORDER BY next_follow_up, created_at
+     LIMIT 200`,
+    [...where.values, daysAhead, terminal],
+  );
+
+  return result.rows.map((r) => {
+    const row = stripHidden(config, actor, r);
+    return {
+      id: row.id,
+      entityKey: config.key,
+      full_name: row.full_name ?? '',
+      phone: row.phone ?? '',
+      status: row.status ?? '',
+      owner_id: row.owner_id ?? null,
+      next_follow_up: r.follow_up_date,
+    };
+  });
+}

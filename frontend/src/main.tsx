@@ -25,6 +25,7 @@ import BroadcastsPage from './features/broadcasts';
 import WebsiteApiPage from './features/websiteApi';
 import PublicFormPage from './features/publicForms';
 import DashboardPage from './features/dashboard';
+import FollowUpsPage from './features/followups';
 import LoginPage from './pages/LoginPage';
 import { RequireAuth } from './components/RequireAuth';
 import './index.css';
@@ -51,6 +52,7 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <Navigate to="/dashboard" replace /> },
       { path: 'dashboard', element: <DashboardPage /> },
+      { path: 'followups', element: <FollowUpsPage /> },
       { path: 'reports', element: <ReportsPage /> },
       { path: 'admin', element: <AdminPage /> },
       { path: 'integrations', element: <IntegrationsPage /> },

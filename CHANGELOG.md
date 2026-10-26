@@ -9,6 +9,12 @@ Format: `## YYYY-MM-DD` → **Added** / **Changed** / **Fixed** / **Security**.
 ## 2026-10-23 (Role-based sidebar)
 
 ### Added
+- **Follow-ups** (`/followups`). `GET /api/followups` lists open leads due within
+  7 days, overdue included, across every lead type the role can read, soonest
+  first and in the caller's row scope. Closed leads, undated leads and leads
+  more than a week out are left out. The page offers +1d / +3d / +7d, a date
+  picker and Clear, all through the normal record update (so RBAC and the audit
+  log apply).
 - **Dashboard** (`/dashboard`, now the landing page). `GET /api/dashboard`
   returns open, due-today, overdue, new-this-week, won and lost counts per lead
   type plus totals, all in the caller's row scope (an agent sees their own).

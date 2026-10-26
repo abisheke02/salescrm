@@ -75,6 +75,28 @@ recordsRouter.get('/dashboard', async (req, res, next) => {
   }
 });
 
+/**
+ * Today's work: open records due within a week (overdue included) across every
+ * entity this role may read, soonest first, in the caller's row scope.
+ */
+recordsRouter.get('/followups', async (req, res, next) => {
+  try {
+    const actor = actorOf(req);
+    const readable = listEntities().filter((c) => c.permissions.read.includes(actor.role));
+    const groups = await Promise.all(
+      readable.map(async (c) =>
+        (await crud.followUps(c, actor)).map((f) => ({ ...f, entityLabel: c.label })),
+      ),
+    );
+    const rows = groups
+      .flat()
+      .sort((a, b) => a.next_follow_up.localeCompare(b.next_follow_up));
+    res.json(rows);
+  } catch (err) {
+    next(err);
+  }
+});
+
 /** The sidebar for the signed-in role. Declared before /:entity routes. */
 recordsRouter.get('/navigation', (req, res) => {
   const { navigation } = getRegistry();

@@ -29,7 +29,7 @@ describe('navigation - the shipped config', () => {
     const { nav, entities } = shipped();
     const groups = buildNavigation(nav, entities, 'admin');
     const paths = (label: string) => groups.find((g) => g.label === label)!.links.map((l) => l.path);
-    expect(paths('Home')).toEqual(['/dashboard']);
+    expect(paths('Home')).toEqual(['/dashboard', '/followups']);
     expect(paths('Performance')).toEqual(['/reports']);
     expect(paths('Settings')).toEqual(['/integrations', '/admin']);
     expect(paths('Marketing').slice(0, 2)).toEqual(['/forms', '/broadcasts']);

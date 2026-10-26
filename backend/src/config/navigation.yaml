@@ -20,6 +20,7 @@ groups:
   - label: Home
     items:
       - { type: link, label: Dashboard, path: /dashboard, roles: [admin, manager, agent] }
+      - { type: link, label: Follow-ups, path: /followups, roles: [admin, manager, agent] }
 
   - label: Sales
     items:
