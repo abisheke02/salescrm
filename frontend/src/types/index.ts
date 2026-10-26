@@ -133,6 +133,21 @@ export interface WhatsAppConfig {
   onStageChange?: Record<string, WhatsAppHook>;
 }
 
+export interface DashboardCounts {
+  total: number;
+  open: number;
+  won: number;
+  lost: number;
+  newThisWeek: number;
+  overdue: number;
+  dueToday: number;
+}
+
+export interface DashboardData {
+  totals: DashboardCounts;
+  entities: (DashboardCounts & { key: string; label: string })[];
+}
+
 /** One sidebar link, already filtered for the signed-in role by the server. */
 export interface NavLink {
   label: string;

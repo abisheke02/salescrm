@@ -40,6 +40,41 @@ recordsRouter.get('/entities', (req, res) => {
   res.json(readable);
 });
 
+/**
+ * Dashboard numbers for every entity this role may read, plus the sum.
+ * Each entity is counted in the caller's own row scope, so an agent's
+ * dashboard is their own leads only.
+ */
+recordsRouter.get('/dashboard', async (req, res, next) => {
+  try {
+    const actor = actorOf(req);
+    const readable = listEntities().filter((c) => c.permissions.read.includes(actor.role));
+    const entities = await Promise.all(
+      readable.map(async (c) => ({
+        key: c.key,
+        label: c.labelPlural,
+        ...(await crud.dashboardSummary(c, actor)),
+      })),
+    );
+    const sum = (pick: (e: crud.DashboardSummary) => number) =>
+      entities.reduce((total, e) => total + pick(e), 0);
+    res.json({
+      totals: {
+        total: sum((e) => e.total),
+        open: sum((e) => e.open),
+        won: sum((e) => e.won),
+        lost: sum((e) => e.lost),
+        newThisWeek: sum((e) => e.newThisWeek),
+        overdue: sum((e) => e.overdue),
+        dueToday: sum((e) => e.dueToday),
+      },
+      entities,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 /** The sidebar for the signed-in role. Declared before /:entity routes. */
 recordsRouter.get('/navigation', (req, res) => {
   const { navigation } = getRegistry();

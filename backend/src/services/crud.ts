@@ -440,3 +440,65 @@ export async function sourceCounts(
 
   return result.rows.map((r) => ({ source: r.source, count: Number(r.count) }));
 }
+
+export interface DashboardSummary {
+  /** Every record in scope. */
+  total: number;
+  /** Not yet in a terminal stage. */
+  open: number;
+  won: number;
+  lost: number;
+  /** Created in the last 7 days. */
+  newThisWeek: number;
+  /** Open records whose next follow-up date has passed. */
+  overdue: number;
+  /** Open records with a follow-up due today. */
+  dueToday: number;
+}
+
+/**
+ * Headline numbers for one entity, in the caller's row scope.
+ *
+ * "Won" and "lost" are the terminal stages coloured green and red, the same
+ * convention the Reports page uses. A terminal stage of any other colour counts
+ * as closed (not open) but is neither.
+ */
+export async function dashboardSummary(
+  config: EntityConfig,
+  actor: Actor,
+): Promise<DashboardSummary> {
+  assertCan(config, 'read', actor);
+  const where = scopedWhere(config, actor);
+
+  const stages = config.pipeline.stages;
+  const terminal = stages.filter((s) => s.terminal).map((s) => s.value);
+  const won = stages.filter((s) => s.terminal && s.color === 'green').map((s) => s.value);
+  const lost = stages.filter((s) => s.terminal && s.color === 'red').map((s) => s.value);
+
+  const n = where.values.length;
+  const result = await query<Record<string, string>>(
+    `SELECT
+       count(*)::text AS total,
+       count(*) FILTER (WHERE status IS NULL OR status <> ALL($${n + 1}))::text AS open,
+       count(*) FILTER (WHERE status = ANY($${n + 2}))::text AS won,
+       count(*) FILTER (WHERE status = ANY($${n + 3}))::text AS lost,
+       count(*) FILTER (WHERE created_at >= now() - interval '7 days')::text AS new_this_week,
+       count(*) FILTER (WHERE next_follow_up < CURRENT_DATE
+         AND (status IS NULL OR status <> ALL($${n + 1})))::text AS overdue,
+       count(*) FILTER (WHERE next_follow_up = CURRENT_DATE
+         AND (status IS NULL OR status <> ALL($${n + 1})))::text AS due_today
+     FROM records WHERE ${where.text}`,
+    [...where.values, terminal, won, lost],
+  );
+
+  const row = result.rows[0];
+  return {
+    total: Number(row.total),
+    open: Number(row.open),
+    won: Number(row.won),
+    lost: Number(row.lost),
+    newThisWeek: Number(row.new_this_week),
+    overdue: Number(row.overdue),
+    dueToday: Number(row.due_today),
+  };
+}

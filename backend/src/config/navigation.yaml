@@ -16,6 +16,7 @@
 groups:
   - label: Sales
     items:
+      - { type: link, label: Dashboard, path: /dashboard, roles: [admin, manager, agent] }
       - type: entities
 
   - label: Workspace

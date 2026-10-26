@@ -9,6 +9,10 @@ Format: `## YYYY-MM-DD` → **Added** / **Changed** / **Fixed** / **Security**.
 ## 2026-10-23 (Role-based sidebar)
 
 ### Added
+- **Dashboard** (`/dashboard`, now the landing page). `GET /api/dashboard`
+  returns open, due-today, overdue, new-this-week, won and lost counts per lead
+  type plus totals, all in the caller's row scope (an agent sees their own).
+  Overdue and due-today count open records only.
 - `config/navigation.yaml` defines the sidebar: groups, links and the roles that
   see them. Validated at boot (unknown item type, link without roles or with a
   relative path all stop startup).

@@ -38,6 +38,7 @@ import type {
   Connection,
   Delivery,
   CrmRecord,
+  DashboardData,
   EntityConfig,
   NavGroup,
   ExternalForm,
@@ -86,6 +87,10 @@ export const api = {
 
   listEntities(): Promise<EntityConfig[]> {
     return request<EntityConfig[]>('/entities');
+  },
+
+  getDashboard(): Promise<DashboardData> {
+    return request<DashboardData>('/dashboard');
   },
 
   getNavigation(): Promise<NavGroup[]> {

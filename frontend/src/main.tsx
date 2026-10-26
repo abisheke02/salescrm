@@ -24,6 +24,7 @@ import FormsPage from './features/forms';
 import BroadcastsPage from './features/broadcasts';
 import WebsiteApiPage from './features/websiteApi';
 import PublicFormPage from './features/publicForms';
+import DashboardPage from './features/dashboard';
 import LoginPage from './pages/LoginPage';
 import { RequireAuth } from './components/RequireAuth';
 import './index.css';
@@ -48,7 +49,8 @@ const router = createBrowserRouter([
       </RequireAuth>
     ),
     children: [
-      { index: true, element: <Navigate to="/gym-lead" replace /> },
+      { index: true, element: <Navigate to="/dashboard" replace /> },
+      { path: 'dashboard', element: <DashboardPage /> },
       { path: 'reports', element: <ReportsPage /> },
       { path: 'admin', element: <AdminPage /> },
       { path: 'integrations', element: <IntegrationsPage /> },
