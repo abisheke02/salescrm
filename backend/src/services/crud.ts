@@ -25,6 +25,7 @@ import {
   stripHidden,
   type Actor,
 } from '../middleware/rbac.js';
+import { routeLead } from './routingStore.js';
 import { assertTransitionAllowed, assertValidInitialStage } from './transitions.js';
 import { applyDefaults, normalize, validate } from './validation.js';
 
@@ -33,6 +34,15 @@ export class ValidationFailed extends Error {
   constructor(readonly fields: Record<string, string>) {
     super('Validation failed');
     this.name = 'ValidationFailed';
+  }
+}
+
+/** A caller sent fields the form does not accept. Names them so their developer can fix it. */
+export class RejectedFields extends Error {
+  readonly status = 400;
+  constructor(readonly fields: string[]) {
+    super(`Fields not accepted by this form: ${fields.join(', ')}`);
+    this.name = 'RejectedFields';
   }
 }
 
@@ -554,4 +564,97 @@ export async function followUps(
       next_follow_up: r.follow_up_date,
     };
   });
+}
+
+// --- public form submission --------------------------------------------------
+
+/**
+ * Create a record from an UNAUTHENTICATED public form submission.
+ *
+ * There is no actor and no RBAC here by design: the form's own config is the
+ * permission. What a stranger can do is exactly publicForm.writableFields, and
+ * nothing else - anything outside that list is refused by name. Source, status
+ * and owner are set by the server and can never come from the submitter.
+ *
+ * Returns null for a phone number that already exists on this entity. The
+ * caller treats that exactly like a success, so the response never reveals
+ * whether a person is already in the CRM (no enumeration), and a double-click
+ * on Submit does not create two leads.
+ */
+export async function createFromPublic(
+  config: EntityConfig,
+  input: Record<string, unknown>,
+): Promise<{ id: string } | null> {
+  const form = config.publicForm;
+  if (!form?.enabled) throw new NotFound('No public form for this entity');
+
+  const writable = new Set(form.writableFields);
+  const rejected = Object.keys(input).filter((k) => !writable.has(k));
+  if (rejected.length > 0) throw new RejectedFields(rejected);
+
+  const errors = validate(config, input, { onlyFields: form.writableFields });
+  if (Object.keys(errors).length > 0) throw new ValidationFailed(errors);
+
+  const status = form.onSubmit.setStatus ?? config.pipeline.stages[0].value;
+  assertValidInitialStage(config, status);
+
+  const payload = normalize(config, applyDefaults(config, dropCalculated(config, input)));
+  const phone = typeof payload.phone === 'string' ? payload.phone : null;
+
+  if (phone) {
+    const existing = await query(
+      `SELECT 1 FROM records WHERE entity_key = $1 AND phone = $2 AND deleted_at IS NULL LIMIT 1`,
+      [config.key, phone],
+    );
+    if (existing.rows.length > 0) return null;
+  }
+
+  const routed = form.onSubmit.route ? await routeLead(config.key) : null;
+
+  const source = form.onSubmit.setSource ?? 'web_form';
+  const { promoted, data } = split({
+    ...payload,
+    ...(form.onSubmit.setFields ?? {}),
+    [config.pipeline.field]: status,
+  });
+
+  let row: RecordRow;
+  try {
+    const result = await query<RecordRow>(
+      `INSERT INTO records
+         (entity_key, entity_version, full_name, phone, email, source, status,
+          owner_id, next_follow_up, data)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+       RETURNING *`,
+      [
+        config.key,
+        config.version,
+        promoted.full_name ?? null,
+        promoted.phone ?? null,
+        promoted.email ?? null,
+        source,
+        status,
+        routed?.ownerId ?? null,
+        null,
+        JSON.stringify(data),
+      ],
+    );
+    row = result.rows[0];
+  } catch (err) {
+    // Two identical submissions racing past the check above: the unique index
+    // on (entity, phone) decides, and the loser is a duplicate, not an error.
+    if ((err as { code?: string }).code === '23505') return null;
+    throw err;
+  }
+
+  const summary = routed
+    ? `Public form submission from "${row.full_name}". ${routed.reason}`
+    : `Public form submission from "${row.full_name}"`;
+  await query(
+    `INSERT INTO audit_log (actor_id, actor_name, action, entity_key, record_id, summary)
+     VALUES (NULL, 'public form', 'create', $1, $2, $3)`,
+    [config.key, row.id, summary],
+  );
+
+  return { id: row.id };
 }

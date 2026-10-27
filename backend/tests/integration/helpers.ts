@@ -37,7 +37,7 @@ export async function teardownDatabase(): Promise<void> {
 
 /** Between tests. Order matters: audit_log references users. */
 export async function truncateAll(): Promise<void> {
-  await query('TRUNCATE audit_log, records, users RESTART IDENTITY CASCADE');
+  await query('TRUNCATE audit_log, records, users, routing_state RESTART IDENTITY CASCADE');
 }
 
 export interface TestUser {

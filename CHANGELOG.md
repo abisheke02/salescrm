@@ -6,6 +6,34 @@ Format: `## YYYY-MM-DD` → **Added** / **Changed** / **Fixed** / **Security**.
 
 ---
 
+## 2026-10-28 (Public forms backend)
+
+### Added
+- **Public lead forms are real.** `GET/POST /api/public/forms/:entity`, outside
+  auth. A stranger can write only `publicForm.writableFields`; anything else is
+  a 400 naming the fields. Source, status and owner are set by the server.
+- Rate limit per IP and form (`rateLimitPerMinute`, 429 with Retry-After), a
+  16kb body cap, and a honeypot (`website_url`) that answers a bot with a normal
+  success and stores nothing.
+- No enumeration: a phone number already on file gets the same success as a new
+  one, and only one lead is stored (also covers a double-click on Submit).
+- **Lead routing is now used.** With `route: true` the lead goes to the next
+  active agent, round-robin. The pointer is advanced under a row lock
+  (`routing_state`, migration 002). No agents available: the lead is stored
+  unassigned, never dropped.
+- Submissions are audited as actor "public form", with the routing reason.
+
+### Changed
+- The public form page calls the real API instead of the mock.
+
+### Not done yet
+- Minimum time-on-form, a CORS allowlist for forms embedded on client sites,
+  `notifyOnSubmit`, workflows. The rate limiter is in-process: fine for one
+  server, needs a shared store before a second instance. Set `trust proxy`
+  behind a reverse proxy or every visitor shares one bucket.
+
+---
+
 ## 2026-10-23 (Role-based sidebar)
 
 ### Added

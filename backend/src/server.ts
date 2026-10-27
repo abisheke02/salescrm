@@ -15,6 +15,7 @@ import { loadEnv } from './env.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { authRouter, requireAuth } from './api/auth.js';
+import { publicFormsRouter } from './api/publicForms.js';
 import { errorHandler, recordsRouter } from './api/records.js';
 import { getRegistry, loadConfig } from './config/index.js';
 import { query } from './db/index.js';
@@ -26,6 +27,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 export function createApp() {
   const app = express();
+
+  // Public, unauthenticated, and mounted BEFORE the 1mb body parser: it carries
+  // its own 16kb cap, so a stranger cannot make us buffer a megabyte.
+  app.use('/api/public/forms', publicFormsRouter);
 
   app.use(express.json({ limit: '1mb' }));
 

@@ -26,9 +26,11 @@ Line counts show which files are real. Specification stubs are 20-60 lines.
 | Auth / sign-in / token | **Exists** | `api/auth.ts`, `services/auth.ts`, `auth.test.ts` |
 | RBAC | **Exists** (server-side) | `middleware/rbac.ts` 246, `rbac.test.ts` |
 | Config loader, validation, transitions, formula engine | **Exists** | `config/index.ts`, `validation.ts`, `transitions.ts`, `formulaEngine.ts` 496 + tests |
-| Lead routing, consent | **Exists but unused** | implemented and tested; called by nothing yet |
+| Lead routing | **Used** (2026-10-28) | round-robin on public form submissions, pointer in `routing_state` |
+| Consent | **Exists but unused** | implemented and tested; called by nothing yet |
 | DB layer, migrations, seed | **Exists** | `db/*`, `001_init.sql`, `seedDemo.ts` |
-| Public forms, lead capture | **Stub** | `publicForms.ts` 30, `leadCapture.ts` 78 |
+| Public forms | **Exists** (2026-10-28) | `/api/public/forms/:entity`, rate limit, honeypot, 12 integration tests |
+| Website lead capture (API keys) | **Stub** | `leadCapture.ts` 78 |
 | Broadcasts + send worker | **Stub** | `broadcasts.ts` 74 |
 | Integrations, WhatsApp, Lead Ads | **Stub** | `integrations.ts` 40, `whatsapp/*` 35/41 |
 | Workflows, approvals, field versioning | **Stub** | 21-30 lines each. Engines are config-only (`workflows.yaml`) |
@@ -48,7 +50,8 @@ The handoff counts "18 of 40 backend files implemented". My count of files over 
 | Login, session | **Live** |
 | Generic entity list (table/kanban via `views.yaml`), record detail, DynamicForm | **Live** |
 | Reports | **Live**, scoped (fixed 2026-09-15) |
-| Forms (public forms console), public form submission | **Mock** |
+| Public form page (`/f/:entity`) | **Live** (2026-10-28) |
+| Forms console (admin) | **Mock** |
 | Broadcasts | **Mock** |
 | Integrations (WhatsApp, Lead Ads) | **Mock** |
 | Website capture console | **Mock** |

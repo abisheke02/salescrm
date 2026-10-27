@@ -57,8 +57,8 @@ import type {
 /**
  * Entities, records, users and record history now run against the REAL backend.
  *
- * Forms, broadcasts, integrations, the website-capture console, public form
- * submission and CSV import/export have no backend yet and still use the
+ * Forms, broadcasts, integrations, the website-capture console and CSV
+ * import/export have no backend yet and still use the
  * in-memory mock. USE_MOCK marks exactly those, so the boundary is visible
  * rather than a surprise.
  */
@@ -111,7 +111,7 @@ export const api = {
   },
 
   getPublicSchema(entityKey: string): Promise<PublicEntitySchema> {
-    return USE_MOCK ? mockServer.getPublicSchema(entityKey) : notImplemented();
+    return request<PublicEntitySchema>(`/public/forms/${entityKey}`);
   },
 
   async list(entityKey: string, query: ListQuery = {}): Promise<Paginated<CrmRecord>> {
@@ -150,8 +150,12 @@ export const api = {
     return request<void>(`/${entityKey}/${id}`, { method: 'DELETE' });
   },
 
-  submitPublic(entityKey: string, payload: RecordPayload): Promise<{ id: string }> {
-    return USE_MOCK ? mockServer.submitPublic(entityKey, payload) : notImplemented();
+  /** Unauthenticated. The server answers a duplicate exactly like a new lead. */
+  submitPublic(
+    entityKey: string,
+    payload: RecordPayload,
+  ): Promise<{ ok: boolean; message: string }> {
+    return request(`/public/forms/${entityKey}`, { method: 'POST', body: payload });
   },
 
   // --- CSV import / export --------------------------------------------------

@@ -21,9 +21,12 @@ import {
 
 const run = TEST_DB ? describe : describe.skip;
 
+// "Today" is the DATABASE's date (CURRENT_DATE), not Node's UTC date: just after
+// midnight in India the two differ, and the code under test uses the database's.
+let dbToday = '';
 const day = (offset: number) => {
-  const d = new Date();
-  d.setDate(d.getDate() + offset);
+  const d = new Date(`${dbToday}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + offset);
   return d.toISOString().slice(0, 10);
 };
 
@@ -55,6 +58,7 @@ run('dashboard against a real database', () => {
 
   beforeAll(async () => {
     await setupDatabase();
+    dbToday = (await query<{ d: string }>("SELECT to_char(CURRENT_DATE, 'YYYY-MM-DD') AS d")).rows[0].d;
   }, 60_000);
 
   afterAll(async () => {
@@ -130,6 +134,7 @@ run('follow-ups against a real database', () => {
 
   beforeAll(async () => {
     await setupDatabase();
+    dbToday = (await query<{ d: string }>("SELECT to_char(CURRENT_DATE, 'YYYY-MM-DD') AS d")).rows[0].d;
   }, 60_000);
 
   afterAll(async () => {
