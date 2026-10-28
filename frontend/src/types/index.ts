@@ -145,6 +145,17 @@ export interface FollowUp {
   next_follow_up: string;
 }
 
+/** A user as the administrator sees them. Never carries any password material. */
+export interface ManagedUser {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+  active: boolean;
+  last_login_at: string | null;
+  created_at: string;
+}
+
 export interface DashboardCounts {
   total: number;
   open: number;

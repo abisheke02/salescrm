@@ -44,5 +44,6 @@ groups:
 
   - label: Settings
     items:
+      - { type: link, label: Users,        path: /user-management, roles: [admin] }
       - { type: link, label: Integrations, path: /integrations, roles: [admin] }
       - { type: link, label: Admin,        path: /admin,        roles: [admin] }

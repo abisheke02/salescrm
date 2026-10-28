@@ -90,11 +90,27 @@ authRouter.get('/me', requireAuth, (req, res) => {
  * Session middleware. Applied at the router so a new route cannot forget to
  * opt in — the failure mode of per-route auth is a route that silently has none.
  */
-export function requireAuth(req: Request, _res: Response, next: NextFunction): void {
+export async function requireAuth(
+  req: Request,
+  _res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
     const token = bearerToken(req.headers.authorization);
     if (!token) throw new AuthError('Authentication required');
-    req.actor = verifyToken(token);
+    const claims = verifyToken(token);
+
+    // The token proves who they are; the database says what they may do NOW.
+    // Without this re-read, a deactivated user or a changed role keeps the old
+    // access until the token expires (up to 8 hours).
+    const row = await query<{ role: string; name: string; email: string; active: boolean }>(
+      'SELECT role, name, email, active FROM users WHERE id = $1',
+      [claims.id],
+    );
+    const user = row.rows[0];
+    if (!user || !user.active) throw new AuthError('Session expired or invalid');
+
+    req.actor = { id: claims.id, role: user.role, email: user.email, name: user.name, active: true };
     next();
   } catch (err) {
     next(err);

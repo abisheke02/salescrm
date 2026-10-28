@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { authRouter, requireAuth } from './api/auth.js';
 import { publicFormsRouter } from './api/publicForms.js';
+import { usersRouter } from './api/users.js';
 import { errorHandler, recordsRouter } from './api/records.js';
 import { getRegistry, loadConfig } from './config/index.js';
 import { query } from './db/index.js';
@@ -47,6 +48,9 @@ export function createApp() {
 
   // requireAuth is applied to the whole router, so a new record route cannot
   // forget it. Public routes get their own router with their own controls.
+  // Before the records router, whose /:entity routes would otherwise treat
+  // "admin" as an entity name.
+  app.use('/api/admin', requireAuth, usersRouter);
   app.use('/api', requireAuth, recordsRouter);
 
   app.use(errorHandler);

@@ -40,6 +40,7 @@ import type {
   CrmRecord,
   DashboardData,
   FollowUp,
+  ManagedUser,
   EntityConfig,
   NavGroup,
   ExternalForm,
@@ -88,6 +89,35 @@ export const api = {
 
   listEntities(): Promise<EntityConfig[]> {
     return request<EntityConfig[]>('/entities');
+  },
+
+  // --- user management (administrators only) --------------------------------
+
+  listManagedUsers(): Promise<ManagedUser[]> {
+    return request<ManagedUser[]>('/admin/users');
+  },
+
+  createManagedUser(input: {
+    name: string;
+    email: string;
+    role: string;
+    password?: string;
+  }): Promise<{ user: ManagedUser; generatedPassword?: string }> {
+    return request('/admin/users', { method: 'POST', body: input });
+  },
+
+  updateManagedUser(
+    id: string,
+    patch: { name?: string; role?: string; active?: boolean },
+  ): Promise<ManagedUser> {
+    return request<ManagedUser>(`/admin/users/${id}`, { method: 'PATCH', body: patch });
+  },
+
+  resetManagedPassword(id: string, password?: string): Promise<{ generatedPassword?: string }> {
+    return request(`/admin/users/${id}/reset-password`, {
+      method: 'POST',
+      body: password ? { password } : {},
+    });
   },
 
   getFollowUps(): Promise<FollowUp[]> {

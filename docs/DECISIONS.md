@@ -41,7 +41,8 @@ Words used in the **Status** column:
 | `/integrations/website` (website capture, API keys) | Mock | `features/websiteApi`; `api.listApiKeys`, `createApiKey`, `sendTestLead` all `mockServer` | Backend `api/leadCapture.ts` and `services/apiKeys.ts` are stubs |
 | CSV import / export (inside list page) | Mock | `features/importExport`; `api.planImport`, `commitImport`, `exportRecords` | Parsing happens in the browser; `api/importExport.ts` is a stub |
 | `/admin` | Partial | `pages/admin/index.tsx` | Entity and permission view is real (`listEntities`). The audit log list is mock (`api.listAudit()` with no record id falls to `mockServer`) |
-| Users and roles screen | Missing | no file | Only `GET /api/users` (names for dropdowns) exists |
+| Users screen (`/user-management`) | Real (2026-10-28) | `features/userManagement`; `api/users.ts`; `userManagement.test.ts` (13) | Admin only. Add, change role, deactivate, reset password |
+| Appointments, Staff, Departments | Real (2026-10-28) | `config/entities/appointment.yaml`, `staff.yaml`, `department.yaml`; `scheduling.test.ts` | Generic list, board and form. No calendar view yet; staff department is free text |
 | Accounts, Orders, Calendar, Billing, Targets, WhatsApp Inbox, Help | Missing | no file, no entity config | Planned in the master plan, none started |
 
 ### 2. Backend routes
@@ -62,7 +63,7 @@ Words used in the **Status** column:
 | `api/importExport.ts`, `broadcasts.ts`, `integrations.ts`, `whatsapp/index.ts`, `whatsapp/leadAds.ts` | Stub | each file is comments only; none mounted in `server.ts` | |
 | `api/workflows.ts`, `approvals.ts`, `adminConfig.ts`, `backup.ts` | Stub | comments only; not mounted | |
 | `api/diagnostics.ts` (self-test endpoint) | Stub | comments only; not mounted | Described as very useful in the file header; not built |
-| Password reset, user create/edit routes | Missing | no file | An admin cannot add a user or reset a password except in the database |
+| User create/edit, deactivate, password reset | Real (2026-10-28) | `api/users.ts`, `services/users.ts` | Session check now re-reads the user each request |
 
 ### 3. Backend services, data and config
 

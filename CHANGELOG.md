@@ -6,6 +6,24 @@ Format: `## YYYY-MM-DD` → **Added** / **Changed** / **Fixed** / **Security**.
 
 ---
 
+## 2026-10-28 (User management)
+
+### Added
+- **Users screen** (`/user-management`, Settings, admin only) and
+  `GET/POST /api/admin/users`, `PATCH /api/admin/users/:id`,
+  `POST /api/admin/users/:id/reset-password`. Add a user, change a role,
+  deactivate or reactivate, reset a password. A password the server generates is
+  returned once and never stored or audited.
+- An admin cannot change their own role or deactivate themselves.
+- Each change is written to the audit log (never with a password in it).
+
+### Security
+- **A deactivated user, or one whose role changed, lost nothing until their token
+  expired (up to 8 hours).** The session check now re-reads the user from the
+  database on every request, so the change applies on the next click.
+
+---
+
 ## 2026-10-28 (Scheduling: appointments, staff, departments)
 
 ### Added
