@@ -20,6 +20,8 @@ export function buildNavigation(
     for (const item of group.items) {
       if (item.type === 'entities') {
         for (const entity of entities) {
+          if (item.only && !item.only.includes(entity.key)) continue;
+          if (item.except?.includes(entity.key)) continue;
           if (entity.permissions.read.includes(role)) {
             links.push({ label: entity.labelPlural, path: `/${entity.key}` });
           }

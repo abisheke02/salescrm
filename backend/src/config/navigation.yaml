@@ -25,6 +25,12 @@ groups:
   - label: Sales
     items:
       - type: entities
+        except: [appointment, staff, department]
+
+  - label: Scheduling
+    items:
+      - type: entities
+        only: [appointment, staff, department]
 
   - label: Marketing
     items:

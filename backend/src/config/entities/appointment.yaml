@@ -1,0 +1,110 @@
+# appointment.yaml - a booked slot with a member of staff
+#
+# Appears in the Scheduling group of the sidebar, not under Sales.
+#
+# The customer's phone is `contact_phone`, deliberately NOT the promoted `phone`
+# column: that column is unique per entity (it deduplicates leads), and one
+# customer legitimately books many appointments.
+
+key: appointment
+version: 1
+label: Appointment
+labelPlural: Appointments
+icon: calendar
+description: A booked appointment with a member of staff.
+dashboard: false
+
+fields:
+  - name: full_name
+    label: Customer name
+    type: text
+    required: true
+    validation: { minLength: 2, maxLength: 120 }
+    showInList: true
+    searchable: true
+
+  - name: contact_phone
+    label: Customer phone
+    type: phone
+    required: true
+    validation: { pattern: '^\+?[0-9]{10,15}$' }
+    showInList: true
+
+  - name: service
+    label: Service or reason
+    type: text
+    required: false
+    validation: { maxLength: 200 }
+    showInList: true
+
+  - name: appointment_date
+    label: Date
+    type: date
+    required: true
+    showInList: true
+
+  - name: appointment_time
+    label: Time (24-hour, HH:MM)
+    type: text
+    required: true
+    validation: { pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', maxLength: 5 }
+    showInList: true
+
+  - name: owner_id
+    label: Staff member
+    type: user
+    required: false
+    showInList: true
+
+  - name: status
+    label: Status
+    type: select
+    required: true
+    default: scheduled
+    options: [scheduled, confirmed, completed, cancelled, no_show]
+    showInList: true
+    pipelineStage: true
+
+  - name: notes
+    label: Notes
+    type: textarea
+    validation: { maxLength: 2000 }
+
+pipeline:
+  field: status
+  stages:
+    - { value: scheduled, label: Scheduled, color: slate }
+    - { value: confirmed, label: Confirmed, color: blue }
+    - { value: completed, label: Completed, color: green, terminal: true }
+    - { value: cancelled, label: Cancelled, color: red,   terminal: true }
+    - { value: no_show,   label: No-show,   color: amber, terminal: true }
+
+  transitions:
+    enforce: true
+    rules:
+      scheduled: { allowedNext: [confirmed, cancelled] }
+      confirmed: { allowedNext: [completed, cancelled, no_show] }
+      completed: { allowedNext: [] }
+      cancelled: { allowedNext: [] }
+      no_show:   { allowedNext: [] }
+
+views:
+  list:
+    defaultSort: { field: appointment_date, direction: asc }
+    pageSize: 25
+  kanban:
+    groupBy: status
+
+# Booked by staff. Nothing public writes to this entity.
+publicForm:
+  enabled: false
+  writableFields: []
+  onSubmit: {}
+
+# No row filters: the schedule is shared, so an agent can see whether a slot is
+# already taken. Only an admin may delete.
+permissions:
+  create: [admin, manager, agent]
+  read:   [admin, manager, agent]
+  update: [admin, manager, agent]
+  delete: [admin]

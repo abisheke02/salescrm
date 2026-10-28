@@ -103,6 +103,8 @@ export interface EntityConfig {
   labelPlural: string;
   icon?: string;
   description?: string;
+  /** false keeps the entity out of the lead Dashboard and Follow-ups (not a lead). */
+  dashboard?: boolean;
   extends?: string;
   fields: FieldConfig[];
   pipeline: PipelineConfig;
@@ -128,7 +130,7 @@ export class ConfigError extends Error {
 }
 
 export type NavigationItemConfig =
-  | { type: 'entities' }
+  | { type: 'entities'; only?: string[]; except?: string[] }
   | { type: 'publicForms' }
   | { type: 'link'; label: string; path: string; roles: string[] };
 

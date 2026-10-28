@@ -1,0 +1,101 @@
+# staff.yaml - the staff directory
+#
+# People who take appointments. Separate from CRM users: a doctor, trainer or
+# stylist need not have a login. Appears in the Scheduling group.
+
+key: staff
+version: 1
+label: Staff member
+labelPlural: Staff
+icon: users
+description: A member of staff who can take appointments.
+dashboard: false
+
+fields:
+  - name: full_name
+    label: Name
+    type: text
+    required: true
+    validation: { minLength: 2, maxLength: 120 }
+    showInList: true
+    searchable: true
+
+  - name: phone
+    label: Phone
+    type: phone
+    required: false
+    validation: { pattern: '^\+?[0-9]{10,15}$' }
+    showInList: true
+    searchable: true
+
+  - name: email
+    label: Email
+    type: email
+    required: false
+    validation: { maxLength: 200 }
+    showInList: true
+    searchable: true
+
+  - name: specialization
+    label: Specialization
+    type: text
+    required: false
+    validation: { maxLength: 120 }
+    showInList: true
+
+  # Free text for now. It becomes a pick-list of departments once lookup fields
+  # have a UI (config supports `lookup`; DynamicForm does not render it yet).
+  - name: department
+    label: Department
+    type: text
+    required: false
+    validation: { maxLength: 120 }
+    showInList: true
+
+  - name: working_days
+    label: Working days
+    type: text
+    required: false
+    validation: { maxLength: 80 }
+    showInList: true
+
+  - name: working_hours
+    label: Working hours
+    type: text
+    required: false
+    validation: { maxLength: 80 }
+    showInList: false
+
+  - name: status
+    label: Status
+    type: select
+    required: true
+    default: active
+    options: [active, on_leave, inactive]
+    showInList: true
+    pipelineStage: true
+
+pipeline:
+  field: status
+  stages:
+    - { value: active,   label: Active,   color: green }
+    - { value: on_leave, label: On leave, color: amber }
+    - { value: inactive, label: Inactive, color: slate, terminal: true }
+
+views:
+  list:
+    defaultSort: { field: full_name, direction: asc }
+    pageSize: 25
+  kanban:
+    groupBy: status
+
+publicForm:
+  enabled: false
+  writableFields: []
+  onSubmit: {}
+
+permissions:
+  create: [admin, manager]
+  read:   [admin, manager, agent]
+  update: [admin, manager]
+  delete: [admin]

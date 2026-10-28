@@ -6,6 +6,28 @@ Format: `## YYYY-MM-DD` → **Added** / **Changed** / **Fixed** / **Security**.
 
 ---
 
+## 2026-10-28 (Scheduling: appointments, staff, departments)
+
+### Added
+- Three config-driven entities, no new code paths: **Appointment**, **Staff**
+  and **Department**, in a new Scheduling sidebar group. Appointments move
+  scheduled -> confirmed -> completed / cancelled / no-show and a finished one
+  cannot be reopened. Agents can book and see the shared schedule; only managers
+  add staff and departments; only admins delete.
+- The customer phone on an appointment is `contact_phone`, not the promoted
+  `phone` column, because that column is unique per entity and one customer books
+  many times.
+- Sidebar `entities` items accept `only` / `except`; an unknown key stops boot.
+- `dashboard: false` on an entity keeps it off the lead Dashboard and Follow-ups
+  (set on appointment, staff, department and campaign).
+
+### Fixed
+- **Editing a Campaign always failed** ("Field phone is not accepted on
+  campaign"). Update re-validated promoted columns the entity does not declare.
+  Any entity without phone, source or owner was affected.
+
+---
+
 ## 2026-10-28 (Sign-in message)
 
 ### Fixed

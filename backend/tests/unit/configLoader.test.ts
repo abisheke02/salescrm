@@ -16,9 +16,20 @@ const CONFIG_DIR = join(here, '../../src/config');
 describe('config loader — the real bundle', () => {
   it('loads every entity in the shipped config', () => {
     const registry = loadConfig(CONFIG_DIR);
-    expect(registry.entities.size).toBeGreaterThanOrEqual(5);
+    expect(registry.entities.size).toBeGreaterThanOrEqual(8);
     expect([...registry.entities.keys()]).toContain('gym-lead');
     expect([...registry.entities.keys()]).toContain('campaign');
+    for (const key of ['appointment', 'staff', 'department']) {
+      expect([...registry.entities.keys()]).toContain(key);
+    }
+  });
+
+  it('keeps non-lead entities off the lead dashboard', () => {
+    loadConfig(CONFIG_DIR);
+    for (const key of ['appointment', 'staff', 'department', 'campaign']) {
+      expect(getEntity(key)!.dashboard, key).toBe(false);
+    }
+    expect(getEntity('gym-lead')!.dashboard).not.toBe(false);
   });
 
   it('resolves extends so a vertical inherits the base fields', () => {

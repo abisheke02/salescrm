@@ -14,11 +14,12 @@ function shipped() {
 }
 
 describe('navigation - the shipped config', () => {
-  it('groups the sidebar as Home, Sales, Marketing, Performance, Settings', () => {
+  it('groups the sidebar as Home, Sales, Scheduling, Marketing, Performance, Settings', () => {
     const { nav, entities } = shipped();
     expect(buildNavigation(nav, entities, 'admin').map((g) => g.label)).toEqual([
       'Home',
       'Sales',
+      'Scheduling',
       'Marketing',
       'Performance',
       'Settings',
@@ -33,6 +34,16 @@ describe('navigation - the shipped config', () => {
     expect(paths('Performance')).toEqual(['/reports']);
     expect(paths('Settings')).toEqual(['/integrations', '/admin']);
     expect(paths('Marketing').slice(0, 2)).toEqual(['/forms', '/broadcasts']);
+  });
+
+  it('keeps appointments, staff and departments out of Sales and in Scheduling', () => {
+    const { nav, entities } = shipped();
+    const groups = buildNavigation(nav, entities, 'admin');
+    const paths = (label: string) => groups.find((g) => g.label === label)!.links.map((l) => l.path);
+    expect(paths('Scheduling').sort()).toEqual(['/appointment', '/department', '/staff']);
+    expect(paths('Sales')).not.toContain('/appointment');
+    expect(paths('Sales')).not.toContain('/staff');
+    expect(paths('Sales')).toContain('/gym-lead');
   });
 
   it('hides the Settings group entirely from an agent', () => {
@@ -80,6 +91,11 @@ describe('navigation - validation', () => {
   it('rejects a link with no roles rather than showing it to everyone', () => {
     const nav = { groups: [{ label: 'X', items: [{ type: 'link', label: 'A', path: '/a' }] }] };
     expect(bad(nav)).toThrow(/roles/);
+  });
+
+  it('rejects only/except that is not a list', () => {
+    const nav = { groups: [{ label: 'X', items: [{ type: 'entities', only: 'staff' }] }] };
+    expect(bad(nav)).toThrow(/lists of entity keys/);
   });
 
   it('rejects a link path that is not absolute', () => {

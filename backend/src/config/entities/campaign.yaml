@@ -15,6 +15,7 @@ label: Campaign
 labelPlural: Campaigns
 icon: megaphone
 description: A marketing campaign, and the channel and budget behind it.
+dashboard: false
 
 fields:
   - name: name

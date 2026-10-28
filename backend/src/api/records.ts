@@ -48,7 +48,9 @@ recordsRouter.get('/entities', (req, res) => {
 recordsRouter.get('/dashboard', async (req, res, next) => {
   try {
     const actor = actorOf(req);
-    const readable = listEntities().filter((c) => c.permissions.read.includes(actor.role));
+    const readable = listEntities().filter(
+      (c) => c.dashboard !== false && c.permissions.read.includes(actor.role),
+    );
     const entities = await Promise.all(
       readable.map(async (c) => ({
         key: c.key,
@@ -82,7 +84,9 @@ recordsRouter.get('/dashboard', async (req, res, next) => {
 recordsRouter.get('/followups', async (req, res, next) => {
   try {
     const actor = actorOf(req);
-    const readable = listEntities().filter((c) => c.permissions.read.includes(actor.role));
+    const readable = listEntities().filter(
+      (c) => c.dashboard !== false && c.permissions.read.includes(actor.role),
+    );
     const groups = await Promise.all(
       readable.map(async (c) =>
         (await crud.followUps(c, actor)).map((f) => ({ ...f, entityLabel: c.label })),

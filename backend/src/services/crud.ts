@@ -305,7 +305,14 @@ export async function update(
   const existing = await get(config, actor, id);
 
   const patch = normalize(config, dropCalculated(config, input));
-  const merged = { ...flatten(existing), ...patch };
+  // flatten() always emits the promoted columns (phone, source, owner_id...).
+  // An entity that does not declare one of them - a campaign has no phone - must
+  // not have it re-validated as an unknown field, or it can never be edited.
+  const declared = new Set(config.fields.map((f) => f.name));
+  const current = Object.fromEntries(
+    Object.entries(flatten(existing)).filter(([key]) => !PROMOTED_COLUMNS.has(key) || declared.has(key)),
+  );
+  const merged = { ...current, ...patch };
 
   const errors = validate(config, merged);
   if (Object.keys(errors).length > 0) throw new ValidationFailed(errors);

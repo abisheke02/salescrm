@@ -256,6 +256,15 @@ export function validateNavigation(nav: NavigationConfig): void {
           `navigation.yaml: group "${group.label}" has an unknown item type "${item.type}"`,
         );
       }
+      if (item.type === 'entities') {
+        for (const list of [item.only, item.except]) {
+          if (list !== undefined && !(Array.isArray(list) && list.every((k) => typeof k === 'string'))) {
+            throw new ConfigError(
+              `navigation.yaml: "only"/"except" in "${group.label}" must be lists of entity keys`,
+            );
+          }
+        }
+      }
       if (item.type !== 'link') continue;
       const where = `navigation.yaml: link "${item.label ?? '?'}" in "${group.label}"`;
       if (!item.label) throw new ConfigError(`${where} is missing "label"`);
@@ -327,6 +336,20 @@ export function loadConfig(configDir: string): Registry {
       throw new ConfigError(`navigation.yaml: not valid YAML - ${(err as Error).message}`);
     }
     validateNavigation(navigation);
+    // An entity key that does not exist is a typo, and a typo here would hide a
+    // menu item without any error. Catch it at boot.
+    for (const group of navigation.groups) {
+      for (const item of group.items) {
+        if (item.type !== 'entities') continue;
+        for (const key of [...(item.only ?? []), ...(item.except ?? [])]) {
+          if (!resolved.has(key)) {
+            throw new ConfigError(
+              `navigation.yaml: group "${group.label}" names unknown entity "${key}"`,
+            );
+          }
+        }
+      }
+    }
   }
 
   registry = { entities: resolved, metadata, navigation };
