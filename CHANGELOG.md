@@ -6,6 +6,15 @@ Format: `## YYYY-MM-DD` → **Added** / **Changed** / **Fixed** / **Security**.
 
 ---
 
+## 2026-10-28 (Sign-in message)
+
+### Fixed
+- A wrong password on the sign-in page said "Your session has expired". Any 401
+  was treated as an expired session, including the one from the sign-in call
+  itself. It now shows the server's "Invalid email or password".
+
+---
+
 ## 2026-10-28 (Public forms backend)
 
 ### Added

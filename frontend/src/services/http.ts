@@ -45,7 +45,9 @@ export async function request<T>(
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
 
-  if (response.status === 401) {
+  // A 401 from the sign-in call itself means wrong credentials, not an expired
+  // session: let it fall through and show the server's own message.
+  if (response.status === 401 && path !== '/auth/login') {
     // The token is gone or expired. Clear it and send them back to sign in,
     // rather than leaving the app in a half-authenticated state.
     clearSession();
