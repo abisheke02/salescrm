@@ -15,6 +15,8 @@ import { loadEnv } from './env.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { authRouter, requireAuth } from './api/auth.js';
+import { captureAdminRouter } from './api/captureAdmin.js';
+import { leadCaptureRouter } from './api/leadCapture.js';
 import { publicFormsRouter } from './api/publicForms.js';
 import { usersRouter } from './api/users.js';
 import { errorHandler, recordsRouter } from './api/records.js';
@@ -32,6 +34,8 @@ export function createApp() {
   // Public, unauthenticated, and mounted BEFORE the 1mb body parser: it carries
   // its own 16kb cap, so a stranger cannot make us buffer a megabyte.
   app.use('/api/public/forms', publicFormsRouter);
+  // Same reasoning, with its own 16kb cap and raw-body capture for signatures.
+  app.use('/api/capture/v1', leadCaptureRouter);
 
   app.use(express.json({ limit: '1mb' }));
 
@@ -50,6 +54,7 @@ export function createApp() {
   // forget it. Public routes get their own router with their own controls.
   // Before the records router, whose /:entity routes would otherwise treat
   // "admin" as an entity name.
+  app.use('/api/admin/capture', requireAuth, captureAdminRouter);
   app.use('/api/admin', requireAuth, usersRouter);
   app.use('/api', requireAuth, recordsRouter);
 

@@ -591,6 +591,7 @@ export async function followUps(
 export async function createFromPublic(
   config: EntityConfig,
   input: Record<string, unknown>,
+  via = 'public form',
 ): Promise<{ id: string } | null> {
   const form = config.publicForm;
   if (!form?.enabled) throw new NotFound('No public form for this entity');
@@ -654,13 +655,14 @@ export async function createFromPublic(
     throw err;
   }
 
+  const what = via === 'public form' ? 'Public form submission' : `Submission via ${via}`;
   const summary = routed
-    ? `Public form submission from "${row.full_name}". ${routed.reason}`
-    : `Public form submission from "${row.full_name}"`;
+    ? `${what} from "${row.full_name}". ${routed.reason}`
+    : `${what} from "${row.full_name}"`;
   await query(
     `INSERT INTO audit_log (actor_id, actor_name, action, entity_key, record_id, summary)
-     VALUES (NULL, 'public form', 'create', $1, $2, $3)`,
-    [config.key, row.id, summary],
+     VALUES (NULL, $4, 'create', $1, $2, $3)`,
+    [config.key, row.id, summary, via],
   );
 
   return { id: row.id };

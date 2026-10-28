@@ -28,7 +28,6 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CAPTURE_ENDPOINT } from '../../mocks/integrations';
 import { api, errorMessage, session } from '../../services/api';
 import type {
   ApiKey,
@@ -38,8 +37,14 @@ import type {
   EntityConfig,
 } from '../../types';
 
+/** Where a client's site sends leads. Same origin as this app; set the real domain at deploy. */
+const CAPTURE_ENDPOINT = `${window.location.origin}/api/capture/v1/leads`;
+
+const isRejected = (d: Delivery) => d.outcome.startsWith('rejected_');
+
 const OUTCOME: Record<DeliveryOutcome, { label: string; color: string }> = {
   accepted: { label: 'Accepted', color: 'green' },
+  duplicate: { label: 'Duplicate', color: 'blue' },
   rejected_validation: { label: 'Validation', color: 'amber' },
   rejected_unknown_field: { label: 'Unknown field', color: 'amber' },
   rejected_auth: { label: 'Auth', color: 'red' },
@@ -97,7 +102,7 @@ export default function WebsiteApiPage() {
 
   useEffect(() => {
     if (!selectedKey) return;
-    api.availableFormFields(selectedKey.targetEntity).then(setFields).catch(() => setFields([]));
+    api.captureFields(selectedKey.targetEntity).then(setFields).catch(() => setFields([]));
   }, [selectedKey?.targetEntity]);
 
   if (loading) return <div className="content"><div className="empty">Loading…</div></div>;
@@ -112,7 +117,7 @@ export default function WebsiteApiPage() {
   }
 
   const accepted = deliveries.filter((d) => d.outcome === 'accepted').length;
-  const rejected = deliveries.length - accepted;
+  const rejected = deliveries.filter(isRejected).length;
 
   return (
     <div className="content">
@@ -200,7 +205,7 @@ export default function WebsiteApiPage() {
 
       {creating && (
         <NewKeyDialog
-          entities={entities}
+          entities={entities.filter((e) => e.publicForm?.enabled)}
           onClose={() => setCreating(false)}
           onCreated={async () => {
             await load();
@@ -562,7 +567,7 @@ function TestRequest({
         </div>
 
         {result && (
-          <div className={`banner ${result.outcome === 'accepted' ? 'info' : 'error'}`}>
+          <div className={`banner ${isRejected(result) ? 'error' : 'info'}`}>
             <strong>HTTP {result.httpStatus}</strong> · {OUTCOME[result.outcome].label}
             {result.error && <div style={{ marginTop: 4 }}>{result.error}</div>}
             {result.recordId && (
@@ -582,7 +587,7 @@ function DeliveryLog({ deliveries, keys }: { deliveries: Delivery[]; keys: ApiKe
   const [open, setOpen] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | 'rejected'>('all');
 
-  const rows = filter === 'all' ? deliveries : deliveries.filter((d) => d.outcome !== 'accepted');
+  const rows = filter === 'all' ? deliveries : deliveries.filter(isRejected);
 
   return (
     <>
@@ -592,7 +597,7 @@ function DeliveryLog({ deliveries, keys }: { deliveries: Delivery[]; keys: ApiKe
             All ({deliveries.length})
           </button>
           <button className={filter === 'rejected' ? 'on' : ''} onClick={() => setFilter('rejected')}>
-            Rejected ({deliveries.filter((d) => d.outcome !== 'accepted').length})
+            Rejected ({deliveries.filter(isRejected).length})
           </button>
         </div>
       </div>
@@ -679,6 +684,7 @@ function NewKeyDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [plaintext, setPlaintext] = useState<string | null>(null);
+  const [signingSecret, setSigningSecret] = useState<string | null>(null);
 
   async function create() {
     setBusy(true);
@@ -696,6 +702,7 @@ function NewKeyDialog({
         requireSignature,
       });
       setPlaintext(result.plaintext);
+      setSigningSecret(result.signingSecret ?? null);
       onCreated();
     } catch (err) {
       setError(errorMessage(err));
@@ -719,6 +726,17 @@ function NewKeyDialog({
                 to display it again. If it is lost, revoke it and issue a new one.
               </div>
               <CopyRow value={plaintext} />
+              {signingSecret && (
+                <>
+                  <h4 style={{ fontSize: 12.5, margin: '14px 0 6px' }}>Signing secret</h4>
+                  <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
+                    Sign each request: HMAC-SHA256 of <code>{'{timestamp}.{raw body}'}</code> with
+                    this secret, sent as <code>X-Signature</code> (hex) with{' '}
+                    <code>X-Timestamp</code> (unix seconds, within 5 minutes). Also shown once.
+                  </p>
+                  <CopyRow value={signingSecret} />
+                </>
+              )}
               <div className="form-actions">
                 <button className="btn btn-primary" onClick={onClose}>
                   I have copied it

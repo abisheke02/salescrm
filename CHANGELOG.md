@@ -6,6 +6,36 @@ Format: `## YYYY-MM-DD` → **Added** / **Changed** / **Fixed** / **Security**.
 
 ---
 
+## 2026-10-28 (Website lead capture)
+
+### Added
+- **`POST /api/capture/v1/leads`**: a client's own website sends a lead with an
+  `X-Api-Key`. Checks in order: per-IP limit, key valid, origin allowlist
+  (publishable keys), per-key limit, HMAC signature (secret keys, optional),
+  then the field allowlist and the normal validator. Unknown or server-controlled
+  fields (`status`, `owner_id`, `source`) are refused by name, never dropped.
+- Two key kinds: **publishable** (`pk_live_`, browser, needs an origin allowlist)
+  and **secret** (`sk_live_`, server side, optional signature over
+  `timestamp.body`, 5 minute window, replays refused).
+- Keys are stored as SHA-256 hashes; the plaintext (and signing secret) is shown
+  once at creation. Revocation applies on the next request.
+- `Idempotency-Key` header makes a retry safe. A phone already on file looks like
+  a success and creates nothing, so the API never reveals who is in the CRM.
+- **Delivery log** of every attempt, accepted or refused, with the reason.
+- Browser preflight is answered only for an origin on some active key's list.
+- Admin API `GET/POST /api/admin/capture/keys`, `POST .../keys/:id/revoke`,
+  `POST .../keys/:id/test`, `GET .../deliveries`. Create and revoke are audited.
+- The "Website lead capture" screen now runs on the real API (was mock data).
+- Migration `003_lead_capture.sql` (`api_keys`, `capture_deliveries`).
+
+### Known limits
+- Rate limits and signature-replay memory are per process. Move them to a shared
+  store before running two servers.
+- Rotating `JWT_SECRET` invalidates every signing secret (the keys keep working).
+- The delivery log has no retention rule yet.
+
+---
+
 ## 2026-10-28 (User management)
 
 ### Added

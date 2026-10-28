@@ -227,6 +227,8 @@ export interface ApiKey {
 
 export type DeliveryOutcome =
   | 'accepted'
+  /** Phone already on file: the caller saw a success, nothing was created. */
+  | 'duplicate'
   | 'rejected_validation'
   | 'rejected_unknown_field'
   | 'rejected_auth'

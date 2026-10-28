@@ -1,78 +1,253 @@
 /**
  * api/leadCapture.ts - Public lead-capture API for client websites.
  *
- * The client keeps their own website and their own form markup. On submit their
- * site POSTs JSON here and it becomes a record.
- *
  *   POST /api/capture/v1/leads
  *   Headers: Content-Type: application/json
  *            X-Api-Key: <key>
- *            X-Signature: <hmac>        (secret keys with signing enabled)
- *            X-Timestamp: <unix>        (replay window, with the signature)
+ *            X-Signature / X-Timestamp   (secret keys with signing enabled)
+ *            Idempotency-Key: <string>   (optional; makes a retry safe)
  *
- * This is internet-facing and called by code we do not control or review.
- * Assume every request is hostile until proven otherwise.
+ * Internet-facing, called by code we do not control. Checks run in this order and
+ * every outcome, pass or fail, is written to the delivery log:
+ *   1. per-IP rate limit                          429
+ *   2. key resolves and is active                 401
+ *   3. publishable key: Origin on its allowlist   403
+ *   4. per-key rate limit                         429
+ *   5. secret key with signing: valid, fresh, not replayed   401
+ *   6. field allowlist, then validation           400 / 422  (ingest)
+ * The body is capped at 16kb before any of this (413).
  *
- * TWO KEY KINDS - the security crux
+ * Responses are boring on purpose: 201 {ok: true}, or an error that says what to
+ * fix. A phone that already exists gets the same 201, so the API never reveals who
+ * is in the CRM, and the record id is never returned.
  *
- *   publishable (pk_live_…)  Goes in browser JavaScript, so it is PUBLIC by
- *                            construction: anyone can read it in view-source.
- *                            Therefore it is create-only on exactly one entity,
- *                            bound to an origin allowlist, and rate limited. It
- *                            can never read, update or delete anything. Treat a
- *                            leaked publishable key as spam risk, not a breach.
+ * CORS: a browser preflight carries no key, so it is allowed when the Origin is on
+ * ANY active key's allowlist. The real POST is then checked against its own key's
+ * list, and only an allowed origin gets Access-Control-Allow-Origin back.
  *
- *   secret (sk_live_…)       Server-to-server only. May additionally require an
- *                            HMAC signature over the raw body. If one ever
- *                            appears in frontend code, it is leaked - revoke it.
- *
- * Keys are stored HASHED. The plaintext is returned once at creation and never
- * again; a lost key is rotated, not recovered. Compare with a timing-safe
- * function against the hash, and index by key prefix so lookup is not a scan.
- *
- * Request handling, in order:
- *   1. Resolve the key. Unknown, revoked or expired -> 401.
- *   2. Publishable key: check the Origin header against the allowlist -> 403.
- *      Note that Origin is trivially forged outside a browser; the allowlist
- *      stops other people's SITES using the key, not a determined script. Rate
- *      limiting and create-only scope are what contain that case.
- *   3. Rate limit per key and per IP -> 429.
- *   4. Body size cap -> 413.
- *   5. Signature check for signing-enabled keys, over the RAW body, timing-safe,
- *      with a timestamp window to stop replay -> 401.
- *   6. Field allowlist: the payload may only contain fields in the target
- *      entity's publicForm.writableFields. Anything else -> 400, NAMING the
- *      offending fields. Do not silently drop them: their developer needs to
- *      know, and swallowing utm_source quietly is how a client believes data is
- *      being captured when it is not.
- *   7. Validate through the same validator every other write uses.
- *   8. Server sets source, status and owner (via leadRouting). A caller can
- *      never set status, owner_id or any internal field - step 6 already
- *      rejected them, and this is the second line.
- *   9. Deduplicate on normalized phone within a short window, so a double-click
- *      on their submit button does not create two leads.
- *
- * Responses are boring on purpose: 201 with a record id, or an error that
- * explains the fix without revealing whether a person already exists in the
- * CRM. No enumeration.
- *
- * CORS: allow only the key's listed origins, and only POST. A preflight from an
- * unlisted origin is refused.
- *
- * IDEMPOTENCY: accept an optional Idempotency-Key header so their retry logic
- * cannot double-submit. Networks fail mid-request; a retry is correct behaviour
- * and must be safe.
- *
- * DELIVERY LOG: record every attempt - accepted or refused - with key, origin,
- * IP, outcome, HTTP status, the payload and the error text. This is the only
- * thing that answers "we sent it and nothing arrived", and that conversation
- * happens on every integration. Retain per policy and redact anything sensitive.
- *
- * Phase 3. Tests: tests/integration/leadCapture.test.ts - unknown field named
- * in a 400, disallowed origin refused, revoked key refused, rate limit returns
- * 429, replayed signature refused, duplicate submit deduplicated, and every
- * attempt appearing in the delivery log.
+ * Replay protection and rate limits are in this process's memory (same limit as
+ * middleware/rateLimit.ts): fine for one server, to be moved to a shared store
+ * before running two.
  */
 
-export {};
-// TODO(Phase 3): implement
+import express, { Router, type NextFunction, type Request, type Response } from 'express';
+import { createRateLimiter } from '../middleware/rateLimit.js';
+import { resolveKey, signingSecretFor, touchLastUsed, verifySignature, type KeyRow } from '../services/apiKeys.js';
+import {
+  alreadyDelivered,
+  ingest,
+  logDelivery,
+  originIsKnown,
+  type DeliveryOutcome,
+} from '../services/leadCapture.js';
+
+export const leadCaptureRouter: Router = Router();
+
+const IP_LIMIT_PER_MINUTE = 120;
+const SIGNATURE_MEMORY_MS = 10 * 60_000;
+const MAX_REMEMBERED_SIGNATURES = 10_000;
+const ALLOWED_HEADERS = 'Content-Type, X-Api-Key, X-Signature, X-Timestamp, Idempotency-Key';
+
+let limiter = createRateLimiter();
+const seenSignatures = new Map<string, number>();
+
+/** For tests: forget every counter and remembered signature. */
+export function resetCaptureLimits(): void {
+  limiter = createRateLimiter();
+  seenSignatures.clear();
+}
+
+type RawRequest = Request & { rawBody?: Buffer };
+
+// Capture the exact bytes: a signature is over the raw body, not a re-serialised one.
+leadCaptureRouter.use(
+  express.json({
+    limit: '16kb',
+    verify: (req, _res, buf) => {
+      (req as RawRequest).rawBody = buf;
+    },
+  }),
+);
+
+function allowOrigin(res: Response, origin: string): void {
+  res.setHeader('Access-Control-Allow-Origin', origin);
+  res.setHeader('Vary', 'Origin');
+}
+
+function wasReplayed(signature: string): boolean {
+  const now = Date.now();
+  if (seenSignatures.size >= MAX_REMEMBERED_SIGNATURES) {
+    for (const [sig, expires] of seenSignatures) if (expires <= now) seenSignatures.delete(sig);
+  }
+  if ((seenSignatures.get(signature) ?? 0) > now) return true;
+  seenSignatures.set(signature, now + SIGNATURE_MEMORY_MS);
+  return false;
+}
+
+leadCaptureRouter.options('/leads', async (req, res, next) => {
+  try {
+    const origin = req.get('origin');
+    if (!limiter.hit(`ip:${req.ip}`, IP_LIMIT_PER_MINUTE).allowed || !origin || !(await originIsKnown(origin))) {
+      res.status(403).end();
+      return;
+    }
+    allowOrigin(res, origin);
+    res.setHeader('Access-Control-Allow-Methods', 'POST');
+    res.setHeader('Access-Control-Allow-Headers', ALLOWED_HEADERS);
+    res.setHeader('Access-Control-Max-Age', '600');
+    res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
+leadCaptureRouter.post('/leads', async (req: Request, res: Response, next: NextFunction) => {
+  const ip = req.ip ?? '';
+  const origin = req.get('origin') ?? '';
+  const idempotencyKey = req.get('idempotency-key')?.trim() || null;
+  let key: KeyRow | null = null;
+
+  /** Log the attempt, then answer. `shown` is what the caller sees; `error` is what the admin log keeps. */
+  async function finish(
+    outcome: DeliveryOutcome,
+    httpStatus: number,
+    shown: string,
+    error: string = shown,
+    recordId?: string,
+  ): Promise<void> {
+    await logDelivery({
+      keyId: key?.id ?? null,
+      targetEntity: key?.target_entity ?? null,
+      origin,
+      ip,
+      outcome,
+      httpStatus,
+      // An unknown key is not a client we can attribute anything to: keep no payload.
+      payload: key ? req.body : {},
+      error: outcome === 'accepted' ? undefined : error,
+      recordId,
+      idempotencyKey,
+    });
+    if (key?.kind === 'publishable' && origin && key.allowed_origins.includes(origin)) {
+      allowOrigin(res, origin);
+    }
+    if (outcome === 'accepted' || outcome === 'duplicate') {
+      res.status(httpStatus).json({ ok: true });
+    } else {
+      res.status(httpStatus).json({ message: shown });
+    }
+  }
+
+  try {
+    const ipVerdict = limiter.hit(`ip:${ip}`, IP_LIMIT_PER_MINUTE);
+    if (!ipVerdict.allowed) {
+      res.setHeader('Retry-After', String(ipVerdict.retryAfterSeconds));
+      res.status(429).json({ message: 'Too many requests. Slow down and retry.' });
+      return;
+    }
+
+    key = await resolveKey(req.get('x-api-key'));
+    if (!key) {
+      await finish('rejected_auth', 401, 'Missing, unknown or revoked API key.', 'Unknown or malformed API key.');
+      return;
+    }
+    if (key.status === 'revoked') {
+      await finish('rejected_auth', 401, 'Missing, unknown or revoked API key.', 'This key has been revoked.');
+      return;
+    }
+
+    if (key.kind === 'publishable' && (!origin || !key.allowed_origins.includes(origin))) {
+      await finish(
+        'rejected_origin',
+        403,
+        'This origin is not allowed to use this key.',
+        origin
+          ? `Origin ${origin} is not on this key's allowlist.`
+          : 'No Origin header. A publishable key is for browser use only.',
+      );
+      return;
+    }
+
+    const keyVerdict = limiter.hit(`key:${key.id}`, key.rate_limit_per_min);
+    if (!keyVerdict.allowed) {
+      res.setHeader('Retry-After', String(keyVerdict.retryAfterSeconds));
+      await finish('rejected_rate_limit', 429, 'Rate limit exceeded for this key. Retry shortly.');
+      return;
+    }
+
+    if (key.kind === 'secret' && key.require_signature) {
+      const signature = req.get('x-signature');
+      const verdict = verifySignature({
+        secret: signingSecretFor(key.id),
+        timestamp: req.get('x-timestamp'),
+        signature,
+        rawBody: (req as RawRequest).rawBody ?? Buffer.alloc(0),
+      });
+      if (verdict !== 'ok') {
+        const detail = {
+          missing: 'X-Signature and X-Timestamp are required for this key.',
+          stale: 'X-Timestamp is missing, malformed or outside the 5 minute window.',
+          mismatch: 'The signature does not match the body.',
+        }[verdict];
+        await finish('rejected_auth', 401, detail);
+        return;
+      }
+      if (wasReplayed(signature!)) {
+        await finish('rejected_auth', 401, 'This signed request was already used.');
+        return;
+      }
+    }
+
+    if (idempotencyKey && idempotencyKey.length > 128) {
+      await finish('rejected_validation', 400, 'Idempotency-Key must be 128 characters or fewer.');
+      return;
+    }
+    if (idempotencyKey && (await alreadyDelivered(key.id, idempotencyKey))) {
+      await finish('duplicate', 201, 'ok', 'Repeat of an earlier request with the same Idempotency-Key.');
+      return;
+    }
+
+    if (!req.is('application/json')) {
+      await finish('rejected_validation', 400, 'Send the body as JSON with Content-Type: application/json.');
+      return;
+    }
+
+    const result = await ingest(key, req.body);
+    if (result.outcome === 'accepted' || result.outcome === 'duplicate') {
+      await touchLastUsed(key.id);
+    }
+    await finish(result.outcome, result.httpStatus, result.error ?? 'ok', result.error, result.recordId);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Body-parser failures (oversized, not JSON) land here so they are logged too.
+leadCaptureRouter.use(
+  async (
+    err: Error & { type?: string; status?: number },
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    if (err.type !== 'entity.too.large' && err.type !== 'entity.parse.failed') return next(err);
+
+    const tooLarge = err.type === 'entity.too.large';
+    const message = tooLarge ? 'Body is larger than 16kb.' : 'Body is not valid JSON.';
+    try {
+      const key = await resolveKey(req.get('x-api-key'));
+      await logDelivery({
+        keyId: key?.id ?? null,
+        targetEntity: key?.target_entity ?? null,
+        origin: req.get('origin') ?? '',
+        ip: req.ip ?? '',
+        outcome: 'rejected_validation',
+        httpStatus: tooLarge ? 413 : 400,
+        error: message,
+      });
+    } catch (logErr) {
+      console.error('[capture] could not log a refused request', logErr);
+    }
+    res.status(tooLarge ? 413 : 400).json({ message });
+  },
+);

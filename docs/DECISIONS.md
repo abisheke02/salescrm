@@ -38,7 +38,7 @@ Words used in the **Status** column:
 | `/forms` (form builder console) | Mock | `features/forms`; every `api.*Form*` call goes to `mockServer` | The real public form uses entity config, not this console |
 | `/broadcasts` | Mock | `features/broadcasts`; `mocks/broadcasts.ts`; `api.ts` broadcast calls | Nothing is sent. Consent rules exist in `services/consent.ts` but nothing calls them |
 | `/integrations` | Mock | `features/integrations`; `mocks/integrations.ts` | WhatsApp and Meta Lead Ads connections are fake |
-| `/integrations/website` (website capture, API keys) | Mock | `features/websiteApi`; `api.listApiKeys`, `createApiKey`, `sendTestLead` all `mockServer` | Backend `api/leadCapture.ts` and `services/apiKeys.ts` are stubs |
+| `/integrations/website` (website capture, API keys) | Real (2026-10-28) | `features/websiteApi`; `api/captureAdmin.ts`; `leadCapture.test.ts` (21) | Admin only. Create and revoke keys, send a test lead, read the delivery log |
 | CSV import / export (inside list page) | Mock | `features/importExport`; `api.planImport`, `commitImport`, `exportRecords` | Parsing happens in the browser; `api/importExport.ts` is a stub |
 | `/admin` | Partial | `pages/admin/index.tsx` | Entity and permission view is real (`listEntities`). The audit log list is mock (`api.listAudit()` with no record id falls to `mockServer`) |
 | Users screen (`/user-management`) | Real (2026-10-28) | `features/userManagement`; `api/users.ts`; `userManagement.test.ts` (13) | Admin only. Add, change role, deactivate, reset password |
@@ -59,7 +59,8 @@ Words used in the **Status** column:
 | `GET /:entity/:id/history` | Real | `api/records.ts` | |
 | `GET /:entity/reports/pipeline`, `/sources` | Real | `api/records.ts`; `reports.test.ts` (8) | |
 | `GET/POST /api/public/forms/:entity` | Real | `api/publicForms.ts`; `services/crud.ts createFromPublic` | No auth by design. Rate limit is in memory (one server only) |
-| `api/leadCapture.ts` (website capture with API keys) | Stub | file is plan comments + `export {}` | Next on the handoff list |
+| `POST /api/capture/v1/leads` (website capture with API keys) | Real (2026-10-28) | `api/leadCapture.ts`, `services/apiKeys.ts`, `services/leadCapture.ts`; `leadCapture.test.ts`, `unit/apiKeys.test.ts` (19) | Origin allowlist, per-key limit, optional HMAC signature, idempotency, delivery log. Limits and replay memory are per process |
+| `/api/admin/capture/*` (keys, test, deliveries) | Real (2026-10-28) | `api/captureAdmin.ts` | Admin only |
 | `api/importExport.ts`, `broadcasts.ts`, `integrations.ts`, `whatsapp/index.ts`, `whatsapp/leadAds.ts` | Stub | each file is comments only; none mounted in `server.ts` | |
 | `api/workflows.ts`, `approvals.ts`, `adminConfig.ts`, `backup.ts` | Stub | comments only; not mounted | |
 | `api/diagnostics.ts` (self-test endpoint) | Stub | comments only; not mounted | Described as very useful in the file header; not built |
@@ -78,7 +79,7 @@ Words used in the **Status** column:
 | Rate limiter | Real | `middleware/rateLimit.ts`; 6 unit tests | In-process counters; needs a shared store for a second server |
 | Migrations | Real | `db/migrations/001_init.sql`, `002_routing_state.sql`; `migrate.test.ts` | |
 | Demo data and first admin | Real | `db/seedDemo.ts`; `server.ts seedFirstAdmin`; `seedAdmin.test.ts` | Random password printed once |
-| `services/apiKeys.ts`, `workflowEngine.ts`, `approvalEngine.ts`, `fieldVersioning.ts`, `notifications.ts`, `scheduler.ts`, `leadSourceRegistry.ts` | Stub | each ends in `TODO(Phase n)` | Workflows, approvals and field versioning exist only as YAML (`workflows.yaml`) with no engine |
+| `workflowEngine.ts`, `approvalEngine.ts`, `fieldVersioning.ts`, `notifications.ts`, `scheduler.ts`, `leadSourceRegistry.ts` | Stub | each ends in `TODO(Phase n)` | Workflows, approvals and field versioning exist only as YAML (`workflows.yaml`) with no engine |
 | `models/Record.ts`, `FormDefinition.ts`, `Integration.ts` | Stub | `TODO` | Not needed yet; `crud.ts` does the work |
 | Entity configs | Real | `config/entities/`: `general-lead`, `gym-lead`, `real-estate-lead`, `restaurant-lead`, `campaign` | `campaign` has no public form |
 | `config/integrations/*.yaml` (Meta WhatsApp, Lead Ads, website API) | Config only | 3 files | Described, but nothing reads them yet |
@@ -101,7 +102,7 @@ Last full run, 2026-10-28: **271 passed, 0 failed** (`cd backend && npm test`, a
 
 1. `frontend/src/App.tsx` header still says there is a "role switcher (demo only)". There is none now; real sign-in replaced it. Stale comment.
 2. `frontend/src/services/api.ts` header says the backend "does not exist yet" and to flip `USE_MOCK` later. Half of it is now live. Stale comment.
-3. `crm/README.md` and docs mention 237 tests in places; the count is now 271.
+3. Older docs (`PHASE0_STATUS.md`, `SESSION_HANDOFF.md`) mention 237 tests; the count is now 334 (21 files, 2026-10-28).
 4. The admin "audit log" page looks real but is mock data. A client could believe it shows true history.
 5. Integration tests pass by skipping when no database is set. Read "all passing" with that in mind.
 6. The `abisheke02/salescrm` repository is public. No keys or client names were found in it (checked 2026-10-26).
@@ -109,5 +110,5 @@ Last full run, 2026-10-28: **271 passed, 0 failed** (`cd backend && npm test`, a
 ### 6. What this means for the next step
 
 Real and safe to build on: records, sign-in, roles, reports, dashboard, follow-ups, sidebar, public forms.
-Needs a backend before it is more than a picture: forms console, broadcasts, integrations, website capture, CSV import/export, admin audit log.
+Needs a backend before it is more than a picture: forms console, broadcasts, integrations (WhatsApp and Meta), CSV import/export, admin audit log.
 Not started: Accounts, Orders, Calendar, Billing, Targets, user management, WhatsApp.

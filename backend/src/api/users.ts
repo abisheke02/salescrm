@@ -15,7 +15,7 @@ import * as users from '../services/users.js';
 
 export const usersRouter: Router = Router();
 
-function requireAdmin(req: Request, res: Response, next: NextFunction): void {
+export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
   if (req.actor?.role !== 'admin') {
     res.status(403).json({ message: 'Administrators only' });
     return;

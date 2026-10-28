@@ -321,11 +321,13 @@ export const api = {
 
   // --- website lead-capture API --------------------------------------------
 
+  // LIVE (administrators only): keys are stored hashed; see backend/src/services/apiKeys.ts.
+
   listApiKeys(): Promise<ApiKey[]> {
-    return USE_MOCK ? mockServer.listApiKeys() : notImplemented();
+    return request<ApiKey[]>('/admin/capture/keys');
   },
 
-  /** The full key is returned ONCE here and never again. */
+  /** The full key (and signing secret, if any) is returned ONCE here and never again. */
   createApiKey(input: {
     label: string;
     kind: ApiKey['kind'];
@@ -333,24 +335,40 @@ export const api = {
     allowedOrigins: string[];
     rateLimitPerMinute: number;
     requireSignature: boolean;
-  }): Promise<{ key: ApiKey; plaintext: string }> {
-    return USE_MOCK ? mockServer.createApiKey(input) : notImplemented();
+  }): Promise<{ key: ApiKey; plaintext: string; signingSecret?: string }> {
+    return request('/admin/capture/keys', { method: 'POST', body: input });
   },
 
   revokeApiKey(id: string): Promise<ApiKey> {
-    return USE_MOCK ? mockServer.revokeApiKey(id) : notImplemented();
+    return request<ApiKey>(`/admin/capture/keys/${id}/revoke`, { method: 'POST', body: {} });
   },
 
   listDeliveries(): Promise<Delivery[]> {
-    return USE_MOCK ? mockServer.listDeliveries() : notImplemented();
+    return request<Delivery[]>('/admin/capture/deliveries');
   },
 
-  /** Fires a simulated inbound POST through the real capture path. */
-  sendTestLead(
-    keyId: string,
-    payload: Record<string, unknown>,
-  ): Promise<Delivery> {
-    return USE_MOCK ? mockServer.captureLead(keyId, payload) : notImplemented();
+  /** Sends a test lead through the real ingest path. Creates a real record on success. */
+  sendTestLead(keyId: string, payload: Record<string, unknown>): Promise<Delivery> {
+    return request<Delivery>(`/admin/capture/keys/${keyId}/test`, { method: 'POST', body: payload });
+  },
+
+  /** What a key on this entity may send, and what it would be refused for. */
+  async captureFields(entityKey: string): Promise<AvailableFormField[]> {
+    const entities = await request<EntityConfig[]>('/entities');
+    const config = entities.find((e) => e.key === entityKey);
+    if (!config) throw { status: 404, message: `Unknown entity "${entityKey}"` } as ApiError;
+    const writable = new Set(config.publicForm?.writableFields ?? []);
+    return config.fields.map((field) => ({
+      name: field.name,
+      label: field.label,
+      type: field.type,
+      requiredByConfig: Boolean(field.required),
+      blockedReason: writable.has(field.name)
+        ? undefined
+        : field.name === 'status' || field.name === 'owner_id' || field.name === 'source'
+          ? 'Set by the CRM on every submission and can never be sent from outside'
+          : 'Not accepted from outside for this entity',
+    }));
   },
 
   // --- native forms --------------------------------------------------------
