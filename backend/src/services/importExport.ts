@@ -106,7 +106,7 @@ export function importableFields(config: EntityConfig, actor: Actor): FieldConfi
   return config.fields.filter(
     (f) =>
       !f.calculated &&
-      f.name !== 'owner_id' &&
+      !(f.name === 'owner_id' && ownsOwnRecords(config, actor)) &&
       !(f.name === 'source' && sourceIsServerSet(config)) &&
       !restricted[f.name],
   );
@@ -160,23 +160,36 @@ interface ExistingMatch {
   unsubscribed: boolean;
 }
 
+/**
+ * What makes two rows "the same record": the phone number, or for entities without
+ * one (Opportunity, Order) the `legacy_id` carried over from the old system. The
+ * second is what makes re-running a migration safe.
+ */
+export function dedupeKey(config: EntityConfig): { field: string; sql: string } | null {
+  const names = new Set(config.fields.map((f) => f.name));
+  if (names.has('phone')) return { field: 'phone', sql: 'phone' };
+  if (names.has('legacy_id')) return { field: 'legacy_id', sql: "data->>'legacy_id'" };
+  return null;
+}
+
 async function findExisting(
   config: EntityConfig,
   actor: Actor,
-  phones: string[],
+  keys: string[],
 ): Promise<{ all: Map<string, ExistingMatch>; visible: Set<string> }> {
   const all = new Map<string, ExistingMatch>();
   const visible = new Set<string>();
-  if (phones.length === 0) return { all, visible };
+  const key = dedupeKey(config);
+  if (keys.length === 0 || !key) return { all, visible };
 
-  const found = await query<{ id: string; full_name: string | null; phone: string; unsub: string | null }>(
-    `SELECT id, full_name, phone, data->>'unsubscribed_at' AS unsub
+  const found = await query<{ id: string; full_name: string | null; k: string; unsub: string | null }>(
+    `SELECT id, full_name, ${key.sql} AS k, data->>'unsubscribed_at' AS unsub
        FROM records
-      WHERE entity_key = $1 AND phone = ANY($2) AND deleted_at IS NULL`,
-    [config.key, phones],
+      WHERE entity_key = $1 AND ${key.sql} = ANY($2) AND deleted_at IS NULL`,
+    [config.key, keys],
   );
   for (const r of found.rows) {
-    all.set(r.phone, { id: r.id, full_name: r.full_name, phone: r.phone, unsubscribed: Boolean(r.unsub) });
+    all.set(r.k, { id: r.id, full_name: r.full_name, phone: r.k, unsubscribed: Boolean(r.unsub) });
   }
 
   // Which of those may this person see? Same row filter as a normal list.
@@ -239,22 +252,55 @@ export async function planImport(
       values.source = 'import';
     }
     if (!values[config.pipeline.field]) values[config.pipeline.field] = config.pipeline.stages[0].value;
-    if (owner) values.owner_id = owner;
     return values;
   });
 
-  const hasPhone = config.fields.some((f) => f.name === 'phone');
-  const phones = hasPhone
-    ? [...new Set(built.map((v) => v.phone).filter((p): p is string => typeof p === 'string' && p !== ''))]
-    : [];
-  const { all, visible } = await findExisting(config, actor, phones);
+  // An owner column holds a person's name or email; turn it into a user id.
+  const ownerErrors = new Map<number, string>();
+  if (cols.some((m) => m?.field === 'owner_id')) {
+    const people = await query<{ id: string; name: string; email: string }>(
+      'SELECT id, name, email FROM users WHERE active',
+    );
+    const byLabel = new Map<string, string | null>();
+    for (const u of people.rows) {
+      for (const label of [u.name.toLowerCase(), u.email.toLowerCase()]) {
+        // Two people with one name cannot be told apart: refuse rather than guess.
+        byLabel.set(label, byLabel.has(label) && byLabel.get(label) !== u.id ? null : u.id);
+      }
+    }
+    built.forEach((values, index) => {
+      const given = values.owner_id;
+      if (typeof given !== 'string' || given === '') return;
+      const id = byLabel.get(given.toLowerCase());
+      if (id) values.owner_id = id;
+      else {
+        delete values.owner_id;
+        ownerErrors.set(
+          index,
+          id === null ? `More than one user is called "${given}"; use their email` : `No active user called "${given}"`,
+        );
+      }
+    });
+  }
+  built.forEach((values) => {
+    if (owner && !values.owner_id) values.owner_id = owner;
+  });
+
+  const key = dedupeKey(config);
+  const keyOf = (v: Record<string, unknown>): string => {
+    const k = key ? v[key.field] : undefined;
+    return typeof k === 'string' ? k : typeof k === 'number' ? String(k) : '';
+  };
+  const { all, visible } = await findExisting(config, actor, [...new Set(built.map(keyOf).filter(Boolean))]);
 
   const seenInFile = new Map<string, number>();
 
   const planRows: ImportRowPlan[] = built.map((values, index) => {
     const rowNo = index + 1;
     const errors = validate(config, applyDefaults(config, values));
-    const phone = typeof values.phone === 'string' ? values.phone : '';
+    const ownerError = ownerErrors.get(index);
+    if (ownerError) errors.owner_id = ownerError;
+    const phone = keyOf(values);
     const existing = phone ? all.get(phone) : undefined;
 
     const plan: ImportRowPlan = { row: rowNo, action: 'create', values, errors };

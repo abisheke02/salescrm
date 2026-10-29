@@ -235,6 +235,16 @@ fields:
     required: false
     validation: { maxLength: 5000 }
 
+  # Opportunity ID in the old Flask Pipeline Manager. Lets a migration be re-run safely: a
+  # row whose legacy_id already exists is skipped as a duplicate.
+  - name: legacy_id
+    label: Legacy ID
+    type: text
+    required: false
+    validation: { maxLength: 64 }
+    showInList: false
+    searchable: true
+
 pipeline:
   field: status
   stages:

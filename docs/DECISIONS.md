@@ -104,7 +104,7 @@ Last full run, 2026-10-28: **271 passed, 0 failed** (`cd backend && npm test`, a
 
 1. `frontend/src/App.tsx` header still says there is a "role switcher (demo only)". There is none now; real sign-in replaced it. Stale comment.
 2. `frontend/src/services/api.ts` header says the backend "does not exist yet" and to flip `USE_MOCK` later. Half of it is now live. Stale comment.
-3. Older docs (`PHASE0_STATUS.md`, `SESSION_HANDOFF.md`) mention 237 tests; the count is now 368 (24 files, 2026-10-29).
+3. Older docs (`PHASE0_STATUS.md`, `SESSION_HANDOFF.md`) mention 237 tests; the count is now 373 (24 files, 2026-10-29).
 4. The admin "audit log" page looks real but is mock data. A client could believe it shows true history.
 5. Integration tests pass by skipping when no database is set. Read "all passing" with that in mind.
 6. The `abisheke02/salescrm` repository is public. No keys or client names were found in it (checked 2026-10-26).

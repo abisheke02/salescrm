@@ -143,6 +143,9 @@ recordsRouter.get('/:entity', async (req, res, next) => {
       ownerId: req.query.owner_id as string | undefined,
       sortField: req.query.sort as string | undefined,
       sortDirection: req.query.direction === 'asc' ? 'asc' : 'desc',
+      dateField: req.query.date_field as string | undefined,
+      from: req.query.from as string | undefined,
+      to: req.query.to as string | undefined,
       page: req.query.page ? Number(req.query.page) : undefined,
       pageSize: req.query.pageSize ? Number(req.query.pageSize) : undefined,
     });

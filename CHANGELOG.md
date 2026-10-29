@@ -27,6 +27,13 @@ team's data can move here later.
   signed-in user, formula cells neutralised, audited. Template download too.
 - The import and export buttons now run on the real API (were mock).
 
+- **Move from the Flask CRM:** `tools/flask_export.py` writes `opportunities.csv` and
+  `orders.csv` from a copy of the old SQLite file (read-only), and the importer takes
+  them. Owner columns are matched by user name or email. A **Legacy ID** field on
+  Opportunity and Order makes the import safe to re-run. Guide:
+  `docs/MIGRATION_FROM_FLASK.md`. A dry run of the dev data (21 opportunities, 61
+  orders) was valid apart from the owners not yet existing as users.
+
 ### Security
 - An import cannot be used to find out who is in the CRM: a duplicate phone only
   names the existing record if the importer may see it. A contact who unsubscribed

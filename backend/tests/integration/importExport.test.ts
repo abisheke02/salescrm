@@ -29,7 +29,7 @@ interface Plan {
   error: number;
   blocked: number;
   ignoredColumns: string[];
-  rows: { row: number; action: string; values: Record<string, unknown>; errors: Record<string, string>; duplicateOfName?: string; duplicateOfId?: string }[];
+  rows: { row: number; action: string; values: Record<string, unknown>; errors: Record<string, string>; duplicateOfName?: string; duplicateOfId?: string; blockedReason?: string }[];
 }
 
 run('CSV import and export over HTTP', () => {
@@ -113,11 +113,52 @@ run('CSV import and export over HTTP', () => {
   });
 
   it('refuses to map a column to a field the importer cannot set', async () => {
-    for (const field of ['owner_id', 'source', 'not_a_field']) {
+    for (const field of ['source', 'not_a_field']) {
       const res = await plan('manager', 'general-lead', [{ A: 'x' }], map(['A', field]));
       expect(res.status).toBe(400);
       expect(res.body.message).toContain(field);
     }
+    // An agent owns what they import, so they may not choose an owner per row.
+    const agent = await plan('karthik', 'general-lead', [{ A: 'x' }], map(['A', 'owner_id']));
+    expect(agent.status).toBe(400);
+  });
+
+  it('matches an owner column by name or email, and flags a name nobody has', async () => {
+    const { body } = await plan(
+      'manager',
+      'general-lead',
+      [
+        { Name: 'One Person', Mobile: '9876543210', Owner: 'karthik' },
+        { Name: 'Two Person', Mobile: '9876543211', Owner: 'DIVYA@test.local' },
+        { Name: 'Three Person', Mobile: '9876543212', Owner: 'Nobody Here' },
+        { Name: 'Four Person', Mobile: '9876543213', Owner: '' },
+      ],
+      [...map(['Name', 'full_name'], ['Mobile', 'phone'], ['Owner', 'owner_id'])],
+      manager.id,
+    );
+    expect(body.rows[0].values.owner_id).toBe(karthik.id);
+    expect(body.rows[1].values.owner_id).toBe(divya.id);
+    expect(body.rows[2].action).toBe('error');
+    expect(body.rows[2].errors.owner_id).toContain('Nobody Here');
+    // A blank owner cell falls back to "assign everything to".
+    expect(body.rows[3].values.owner_id).toBe(manager.id);
+  });
+
+  it('can be run twice: a record with the same legacy_id is skipped, not doubled', async () => {
+    const rows = [
+      { Id: 'OPP-1', Name: 'ERP rollout', Account: 'Sri Lakshmi Textiles' },
+      { Id: 'OPP-2', Name: 'Support contract', Account: 'Sri Lakshmi Textiles' },
+    ];
+    const mapping = map(['Id', 'legacy_id'], ['Name', 'full_name'], ['Account', 'account_name']);
+    const first = await plan('manager', 'opportunity', rows, mapping);
+    expect(first.body.create).toBe(2);
+    await call('manager', 'POST', '/opportunity/import/commit', { plan: first.body });
+
+    const second = await plan('manager', 'opportunity', [...rows, { Id: 'OPP-3', Name: 'New deal', Account: 'Acme' }], mapping);
+    expect(second.body.rows.map((r) => r.action)).toEqual(['duplicate', 'duplicate', 'create']);
+    expect(second.body.rows[0].duplicateOfName).toBe('ERP rollout');
+    await call('manager', 'POST', '/opportunity/import/commit', { plan: second.body });
+    expect(await count('opportunity')).toBe(3);
   });
 
   it('commits only the rows marked create and creates real records', async () => {
@@ -217,8 +258,11 @@ run('CSV import and export over HTTP', () => {
     const header = csv.replace('﻿', '').split('\r\n')[0].split(',');
     expect(header).toContain('full_name');
     expect(header).toContain('phone');
-    expect(header).not.toContain('owner_id');
-    expect(header).not.toContain('source');
+    expect(header).toContain('owner_id'); // a manager may name the owner per row
+    expect(header).not.toContain('source'); // stamped by the server
+
+    const agent = (await (await call('karthik', 'GET', '/general-lead/import/template')).json()) as { csv: string };
+    expect(agent.csv.split('\r\n')[0]).not.toContain('owner_id');
   });
 
   it('exports with owner names, honours filters, and writes an audit row', async () => {

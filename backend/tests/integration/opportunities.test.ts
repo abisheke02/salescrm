@@ -116,4 +116,38 @@ run('opportunities and orders against a real database', () => {
     expect(order().dashboard).toBe(false);
     expect(opp().dashboard).not.toBe(false);
   });
+
+  it('lists records inside a date range for the calendar, soonest first', async () => {
+    await crud.create(opp(), as(priya), deal({ full_name: 'Late', expected_closure_date: '2026-12-20' }));
+    await crud.create(opp(), as(priya), deal({ full_name: 'Early', expected_closure_date: '2026-12-02' }));
+    await crud.create(opp(), as(priya), deal({ full_name: 'Other month', expected_closure_date: '2027-01-05' }));
+    await crud.create(opp(), as(priya), deal({ full_name: 'No date' }));
+
+    const december = await crud.list(opp(), as(priya), {
+      dateField: 'expected_closure_date',
+      from: '2026-12-01',
+      to: '2026-12-31',
+      sortDirection: 'asc',
+    });
+    expect(december.rows.map((r) => r.full_name)).toEqual(['Early', 'Late']);
+    expect(december.total).toBe(2);
+  });
+
+  it('filters on the promoted follow-up date too, and respects the agent row scope', async () => {
+    await crud.create(opp(), as(priya), deal({ full_name: 'Mine', owner_id: karthik.id, next_follow_up: '2026-12-10' }));
+    await crud.create(opp(), as(priya), deal({ full_name: 'Not mine', owner_id: divya.id, next_follow_up: '2026-12-11' }));
+    const range = { dateField: 'next_follow_up', from: '2026-12-01', to: '2026-12-31' };
+    expect((await crud.list(opp(), as(karthik), range)).rows.map((r) => r.full_name)).toEqual(['Mine']);
+    expect((await crud.list(opp(), as(priya), range)).total).toBe(2);
+  });
+
+  it('refuses a date field that is not declared and a malformed date', async () => {
+    await expect(crud.list(opp(), as(priya), { dateField: 'full_name', from: '2026-12-01' })).rejects.toMatchObject({
+      fields: { date_field: expect.any(String) },
+    });
+    await expect(crud.list(opp(), as(priya), { dateField: "data'); DROP TABLE records;--" })).rejects.toThrow();
+    await expect(
+      crud.list(opp(), as(priya), { dateField: 'expected_closure_date', from: 'tomorrow' }),
+    ).rejects.toMatchObject({ fields: { from: expect.any(String) } });
+  });
 });

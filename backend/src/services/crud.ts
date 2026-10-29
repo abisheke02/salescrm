@@ -79,6 +79,19 @@ export interface ListQuery {
   sortDirection?: 'asc' | 'desc';
   page?: number;
   pageSize?: number;
+  /** A date field to filter on, with an inclusive range (yyyy-mm-dd). Drives the calendar view. */
+  dateField?: string;
+  from?: string;
+  to?: string;
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** SQL for a declared date field, or null. The name comes from config, never from the caller's text. */
+function dateExpression(config: EntityConfig, field: string): string | null {
+  const def = config.fields.find((f) => f.name === field);
+  if (!def || def.type !== 'date' || !/^[a-z_][a-z0-9_]*$/.test(field)) return null;
+  return field === 'next_follow_up' ? 'next_follow_up' : `data->>'${field}'`;
 }
 
 /** Split a flat payload into promoted columns and the jsonb payload. */
@@ -175,11 +188,23 @@ export async function list(
     values.push(`%${q.search}%`);
     i += 1;
   }
+  let dateExpr: string | null = null;
+  if (q.dateField) {
+    dateExpr = dateExpression(config, q.dateField);
+    if (!dateExpr) throw new ValidationFailed({ date_field: `"${q.dateField}" is not a date field on ${config.key}` });
+    for (const [name, bound, op] of [['from', q.from, '>='], ['to', q.to, '<=']] as const) {
+      if (bound === undefined || bound === '') continue;
+      if (!ISO_DATE.test(bound)) throw new ValidationFailed({ [name]: 'Use a date like 2026-11-30' });
+      where.push(`${dateExpr} ${op} $${i}${dateExpr === 'next_follow_up' ? '::date' : ''}`);
+      values.push(bound);
+      i += 1;
+    }
+  }
 
   const clause = where.join(' AND ');
 
   // Sort column is resolved against declared fields — never taken raw.
-  const sortField = q.sortField ?? 'created_at';
+  const sortField = q.sortField ?? q.dateField ?? 'created_at';
   const sortable =
     sortField === 'created_at' || sortField === 'updated_at'
       ? `"${sortField}"`
