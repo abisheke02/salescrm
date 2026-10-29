@@ -6,6 +6,39 @@ Format: `## YYYY-MM-DD` → **Added** / **Changed** / **Fixed** / **Security**.
 
 ---
 
+## 2026-10-29 (Opportunities, Orders, CSV import and export)
+
+Closes the gaps between this CRM and the live Flask Pipeline Manager (Flask), so the
+team's data can move here later.
+
+### Added
+- **Opportunity** entity: the Flask Pipeline as a B2B deal. Eight stages (Enquiry,
+  Qualified, Proposal Submitted, Negotiation, Verbal Commit, Closed Won, Closed
+  Lost, On Hold), service line, industry, revenue type, value, margin, expected
+  closure, owner. Stages are not enforced, as in Flask, so a card can move anywhere.
+- **Order** entity: the Flask Orders ledger. Managers write, an agent reads their
+  own, and orders stay out of the lead dashboard.
+- **CSV import**, two phases: `POST /api/:entity/import/plan` writes nothing and says
+  what would happen to every row (create, duplicate, error, blocked);
+  `.../import/commit` creates the approved rows through the normal create path, so
+  a forged plan gains nothing. Reads Indian dates (dd-mm-yyyy), rupee amounts and
+  stage labels. Up to 1000 rows per import.
+- **CSV export** `GET /api/:entity/export` with the current filters, scoped to the
+  signed-in user, formula cells neutralised, audited. Template download too.
+- The import and export buttons now run on the real API (were mock).
+
+### Security
+- An import cannot be used to find out who is in the CRM: a duplicate phone only
+  names the existing record if the importer may see it. A contact who unsubscribed
+  is never re-added.
+
+### Fixed
+- An entity with its own `source` options (Opportunity) failed its next edit,
+  because the engine filled the source column with `manual`. It is now left empty
+  unless the entity has no `source` field.
+
+---
+
 ## 2026-10-28 (Website lead capture)
 
 ### Added

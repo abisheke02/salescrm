@@ -190,12 +190,14 @@ export const api = {
 
   // --- CSV import / export --------------------------------------------------
 
-  importTemplate(entityKey: string): Promise<string> {
-    return USE_MOCK ? mockServer.importTemplate(entityKey) : notImplemented();
+  // LIVE: the file is parsed in the browser; the server validates every row again.
+
+  async importTemplate(entityKey: string): Promise<string> {
+    return (await request<{ csv: string }>(`/${entityKey}/import/template`)).csv;
   },
 
   importableFields(entityKey: string): Promise<FieldConfig[]> {
-    return USE_MOCK ? mockServer.importableFields(entityKey) : notImplemented();
+    return request<FieldConfig[]>(`/${entityKey}/import/fields`);
   },
 
   /** Phase 1: what WOULD happen. Writes nothing. */
@@ -205,18 +207,33 @@ export const api = {
     mapping: ColumnMapping[],
     assignTo: string | null,
   ): Promise<ImportPlan> {
-    return USE_MOCK
-      ? mockServer.planImport(entityKey, rows, mapping, assignTo)
-      : notImplemented();
+    return request<ImportPlan>(`/${entityKey}/import/plan`, {
+      method: 'POST',
+      body: { rows, mapping, assignTo },
+    });
   },
 
-  /** Phase 2: write the rows the plan approved. */
+  /** Phase 2: write the rows the plan approved. The server re-checks each one. */
   commitImport(entityKey: string, plan: ImportPlan): Promise<ImportResult> {
-    return USE_MOCK ? mockServer.commitImport(entityKey, plan) : notImplemented();
+    return request<ImportResult>(`/${entityKey}/import/commit`, {
+      method: 'POST',
+      body: { plan },
+    });
   },
 
-  exportRecords(entityKey: string, query?: ListQuery): Promise<string> {
-    return USE_MOCK ? mockServer.exportRecords(entityKey, query) : notImplemented();
+  /** The current filters, scoped to what the signed-in user may see. */
+  async exportRecords(entityKey: string, query: ListQuery = {}): Promise<string> {
+    const result = await request<{ csv: string }>(`/${entityKey}/export`, {
+      query: {
+        search: query.search,
+        status: query.status,
+        source: query.source,
+        owner_id: query.owner_id,
+        sort: query.sortField,
+        direction: query.sortDirection,
+      },
+    });
+    return result.csv;
   },
 
   listUsers(): Promise<User[]> {

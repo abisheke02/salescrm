@@ -39,7 +39,8 @@ Words used in the **Status** column:
 | `/broadcasts` | Mock | `features/broadcasts`; `mocks/broadcasts.ts`; `api.ts` broadcast calls | Nothing is sent. Consent rules exist in `services/consent.ts` but nothing calls them |
 | `/integrations` | Mock | `features/integrations`; `mocks/integrations.ts` | WhatsApp and Meta Lead Ads connections are fake |
 | `/integrations/website` (website capture, API keys) | Real (2026-10-28) | `features/websiteApi`; `api/captureAdmin.ts`; `leadCapture.test.ts` (21) | Admin only. Create and revoke keys, send a test lead, read the delivery log |
-| CSV import / export (inside list page) | Mock | `features/importExport`; `api.planImport`, `commitImport`, `exportRecords` | Parsing happens in the browser; `api/importExport.ts` is a stub |
+| CSV import / export (inside list page) | Real (2026-10-29) | `features/importExport`; `services/importExport.ts`; `importExport.test.ts` (17) | Parsed in the browser, re-validated by the server. 1000 rows per import. XLSX is not supported |
+| Opportunity, Order | Real (2026-10-29) | `config/entities/opportunity.yaml`, `order.yaml`; `opportunities.test.ts` | Mirror the Flask Pipeline and Orders screens. Generic list, board and form |
 | `/admin` | Partial | `pages/admin/index.tsx` | Entity and permission view is real (`listEntities`). The audit log list is mock (`api.listAudit()` with no record id falls to `mockServer`) |
 | Users screen (`/user-management`) | Real (2026-10-28) | `features/userManagement`; `api/users.ts`; `userManagement.test.ts` (13) | Admin only. Add, change role, deactivate, reset password |
 | Appointments, Staff, Departments | Real (2026-10-28) | `config/entities/appointment.yaml`, `staff.yaml`, `department.yaml`; `scheduling.test.ts` | Generic list, board and form. No calendar view yet; staff department is free text |
@@ -61,7 +62,8 @@ Words used in the **Status** column:
 | `GET/POST /api/public/forms/:entity` | Real | `api/publicForms.ts`; `services/crud.ts createFromPublic` | No auth by design. Rate limit is in memory (one server only) |
 | `POST /api/capture/v1/leads` (website capture with API keys) | Real (2026-10-28) | `api/leadCapture.ts`, `services/apiKeys.ts`, `services/leadCapture.ts`; `leadCapture.test.ts`, `unit/apiKeys.test.ts` (19) | Origin allowlist, per-key limit, optional HMAC signature, idempotency, delivery log. Limits and replay memory are per process |
 | `/api/admin/capture/*` (keys, test, deliveries) | Real (2026-10-28) | `api/captureAdmin.ts` | Admin only |
-| `api/importExport.ts`, `broadcasts.ts`, `integrations.ts`, `whatsapp/index.ts`, `whatsapp/leadAds.ts` | Stub | each file is comments only; none mounted in `server.ts` | |
+| `GET /:entity/export`, `/:entity/import/*` | Real (2026-10-29) | `api/records.ts` -> `services/importExport.ts` | Template, fields, plan, commit, export |
+| `broadcasts.ts`, `integrations.ts`, `whatsapp/index.ts`, `whatsapp/leadAds.ts` | Stub | each file is comments only; none mounted in `server.ts` | |
 | `api/workflows.ts`, `approvals.ts`, `adminConfig.ts`, `backup.ts` | Stub | comments only; not mounted | |
 | `api/diagnostics.ts` (self-test endpoint) | Stub | comments only; not mounted | Described as very useful in the file header; not built |
 | User create/edit, deactivate, password reset | Real (2026-10-28) | `api/users.ts`, `services/users.ts` | Session check now re-reads the user each request |
@@ -102,7 +104,7 @@ Last full run, 2026-10-28: **271 passed, 0 failed** (`cd backend && npm test`, a
 
 1. `frontend/src/App.tsx` header still says there is a "role switcher (demo only)". There is none now; real sign-in replaced it. Stale comment.
 2. `frontend/src/services/api.ts` header says the backend "does not exist yet" and to flip `USE_MOCK` later. Half of it is now live. Stale comment.
-3. Older docs (`PHASE0_STATUS.md`, `SESSION_HANDOFF.md`) mention 237 tests; the count is now 334 (21 files, 2026-10-28).
+3. Older docs (`PHASE0_STATUS.md`, `SESSION_HANDOFF.md`) mention 237 tests; the count is now 368 (24 files, 2026-10-29).
 4. The admin "audit log" page looks real but is mock data. A client could believe it shows true history.
 5. Integration tests pass by skipping when no database is set. Read "all passing" with that in mind.
 6. The `abisheke02/salescrm` repository is public. No keys or client names were found in it (checked 2026-10-26).
@@ -110,5 +112,5 @@ Last full run, 2026-10-28: **271 passed, 0 failed** (`cd backend && npm test`, a
 ### 6. What this means for the next step
 
 Real and safe to build on: records, sign-in, roles, reports, dashboard, follow-ups, sidebar, public forms.
-Needs a backend before it is more than a picture: forms console, broadcasts, integrations (WhatsApp and Meta), CSV import/export, admin audit log.
+Needs a backend before it is more than a picture: forms console, broadcasts, integrations (WhatsApp and Meta), admin audit log.
 Not started: Accounts, Orders, Calendar, Billing, Targets, user management, WhatsApp.

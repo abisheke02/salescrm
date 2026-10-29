@@ -14,6 +14,7 @@ import { getEntity, getRegistry, listEntities } from '../config/index.js';
 import { query } from '../db/index.js';
 import { schemaForActor, type Actor } from '../middleware/rbac.js';
 import * as crud from '../services/crud.js';
+import * as importExport from '../services/importExport.js';
 import { buildNavigation } from '../services/navigation.js';
 
 export const recordsRouter: Router = Router();
@@ -146,6 +147,70 @@ recordsRouter.get('/:entity', async (req, res, next) => {
       pageSize: req.query.pageSize ? Number(req.query.pageSize) : undefined,
     });
     res.json(page);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * CSV import and export. Declared before /:entity/:id so "export" and "import" are
+ * never read as a record id. All of it runs as the signed-in user.
+ */
+recordsRouter.get('/:entity/export', async (req, res, next) => {
+  try {
+    const config = requireEntity(req, res);
+    if (!config) return;
+    res.json(
+      await importExport.exportCsv(config, actorOf(req), {
+        search: req.query.search as string | undefined,
+        status: req.query.status as string | undefined,
+        source: req.query.source as string | undefined,
+        ownerId: req.query.owner_id as string | undefined,
+        sortField: req.query.sort as string | undefined,
+        sortDirection: req.query.direction === 'asc' ? 'asc' : 'desc',
+      }),
+    );
+  } catch (err) {
+    next(err);
+  }
+});
+
+recordsRouter.get('/:entity/import/fields', (req, res, next) => {
+  try {
+    const config = requireEntity(req, res);
+    if (!config) return;
+    res.json(importExport.importableFields(config, actorOf(req)));
+  } catch (err) {
+    next(err);
+  }
+});
+
+recordsRouter.get('/:entity/import/template', (req, res, next) => {
+  try {
+    const config = requireEntity(req, res);
+    if (!config) return;
+    res.json({ csv: importExport.templateCsv(config, actorOf(req)) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+recordsRouter.post('/:entity/import/plan', async (req, res, next) => {
+  try {
+    const config = requireEntity(req, res);
+    if (!config) return;
+    const { rows, mapping, assignTo } = req.body ?? {};
+    res.json(await importExport.planImport(config, actorOf(req), rows, mapping, assignTo ?? null));
+  } catch (err) {
+    next(err);
+  }
+});
+
+recordsRouter.post('/:entity/import/commit', async (req, res, next) => {
+  try {
+    const config = requireEntity(req, res);
+    if (!config) return;
+    res.json(await importExport.commitImport(config, actorOf(req), req.body?.plan));
   } catch (err) {
     next(err);
   }

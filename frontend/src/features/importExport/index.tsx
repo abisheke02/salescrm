@@ -418,8 +418,21 @@ export function ImportDialog({ config, users, onClose, onImported }: Props) {
                 {config.labelPlural.toLowerCase()}. {result.skipped} row
                 {result.skipped === 1 ? '' : 's'} skipped.
               </div>
+              {result.failures && result.failures.length > 0 && (
+                <div className="banner error">
+                  The server refused {result.failures.length} approved row
+                  {result.failures.length === 1 ? '' : 's'}:
+                  <ul style={{ margin: '6px 0 0 18px' }}>
+                    {result.failures.slice(0, 10).map((f) => (
+                      <li key={f.row}>
+                        Row {f.row}: {f.message}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <p className="muted" style={{ fontSize: 12.5 }}>
-                Every imported record is in the audit log with who imported it and when.
+                The import is recorded in the audit log with who ran it and when.
               </p>
               <div className="form-actions">
                 <button className="btn btn-primary" onClick={onImported}>

@@ -49,4 +49,6 @@ export interface ImportPlan {
 export interface ImportResult {
   created: number;
   skipped: number;
+  /** Rows the plan approved but the server then refused (changed since, or invalid). */
+  failures?: { row: number; message: string }[];
 }
