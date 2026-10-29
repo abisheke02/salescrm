@@ -40,6 +40,7 @@ Words used in the **Status** column:
 | `/integrations` | Mock | `features/integrations`; `mocks/integrations.ts` | WhatsApp and Meta Lead Ads connections are fake |
 | `/integrations/website` (website capture, API keys) | Real (2026-10-28) | `features/websiteApi`; `api/captureAdmin.ts`; `leadCapture.test.ts` (21) | Admin only. Create and revoke keys, send a test lead, read the delivery log |
 | CSV import / export (inside list page) | Real (2026-10-29) | `features/importExport`; `services/importExport.ts`; `importExport.test.ts` (17) | Parsed in the browser, re-validated by the server. 1000 rows per import. XLSX is not supported |
+| Calendar view (inside list pages) | Real (2026-10-29) | `components/views/CalendarView.tsx`; `crud.list` date range; `opportunities.test.ts`, `configLoader.test.ts` | Month grid on Appointments, Opportunities, Orders and lead types. No week or day view, no drag to reschedule |
 | Opportunity, Order | Real (2026-10-29) | `config/entities/opportunity.yaml`, `order.yaml`; `opportunities.test.ts` | Mirror the Flask Pipeline and Orders screens. Generic list, board and form |
 | `/admin` | Partial | `pages/admin/index.tsx` | Entity and permission view is real (`listEntities`). The audit log list is mock (`api.listAudit()` with no record id falls to `mockServer`) |
 | Users screen (`/user-management`) | Real (2026-10-28) | `features/userManagement`; `api/users.ts`; `userManagement.test.ts` (13) | Admin only. Add, change role, deactivate, reset password |
@@ -104,7 +105,7 @@ Last full run, 2026-10-28: **271 passed, 0 failed** (`cd backend && npm test`, a
 
 1. `frontend/src/App.tsx` header still says there is a "role switcher (demo only)". There is none now; real sign-in replaced it. Stale comment.
 2. `frontend/src/services/api.ts` header says the backend "does not exist yet" and to flip `USE_MOCK` later. Half of it is now live. Stale comment.
-3. Older docs (`PHASE0_STATUS.md`, `SESSION_HANDOFF.md`) mention 237 tests; the count is now 373 (24 files, 2026-10-29).
+3. Older docs (`PHASE0_STATUS.md`, `SESSION_HANDOFF.md`) mention 237 tests; the count is now 375 (24 files, 2026-10-29).
 4. The admin "audit log" page looks real but is mock data. A client could believe it shows true history.
 5. Integration tests pass by skipping when no database is set. Read "all passing" with that in mind.
 6. The `abisheke02/salescrm` repository is public. No keys or client names were found in it (checked 2026-10-26).

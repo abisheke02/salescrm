@@ -27,6 +27,12 @@ team's data can move here later.
   signed-in user, formula cells neutralised, audited. Template download too.
 - The import and export buttons now run on the real API (were mock).
 
+- **Calendar view** on Appointments (by date and time), Opportunities (expected
+  closing), Orders (order date) and every lead type (next follow-up). A month grid,
+  coloured by stage, click a record to open it. Configured per entity with
+  `views.calendar.dateField`, checked at boot. The server returns only the month's
+  records: lists accept `date_field`, `from` and `to`, scoped to the signed-in user.
+  Child lead types now inherit `views` from their parent.
 - **Move from the Flask CRM:** `tools/flask_export.py` writes `opportunities.csv` and
   `orders.csv` from a copy of the old SQLite file (read-only), and the importer takes
   them. Owner columns are matched by user name or email. A **Legacy ID** field on

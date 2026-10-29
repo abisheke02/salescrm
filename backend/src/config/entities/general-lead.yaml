@@ -158,6 +158,8 @@ views:
     pageSize: 25
   kanban:
     groupBy: status
+  calendar:
+    dateField: next_follow_up
 
 # Which fields a public (unauthenticated) form is allowed to write.
 # Anything not listed here is rejected on submission — a public form must never

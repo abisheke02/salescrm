@@ -775,3 +775,31 @@ a.btn { text-decoration: none; }
 .login-brand { margin-bottom: 18px; }
 .login-brand strong { display: block; font-size: 17px; letter-spacing: -0.01em; }
 .login-brand span { font-size: 12.5px; color: var(--text-3); }
+
+/* --- calendar view -------------------------------------------------------- */
+
+.cal-head { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; flex-wrap: wrap; }
+.cal-head h2 { margin: 0; font-size: 16px; }
+.cal-nav { display: flex; gap: 4px; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.cal-weekdays { margin-bottom: 4px; background: transparent; border: 0; }
+.cal-weekdays div { padding: 4px 6px; font-size: 11px; font-weight: 600; color: var(--text-3); text-transform: uppercase; }
+.cal-cell { background: var(--surface); min-height: 96px; padding: 4px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cal-cell.blank { background: var(--surface-2); }
+.cal-cell.today { background: var(--accent-soft); }
+.cal-day { font-size: 12px; color: var(--text-2); font-weight: 600; }
+.cal-cell.today .cal-day { color: var(--accent); }
+.cal-item { display: block; font-size: 11.5px; line-height: 1.3; padding: 2px 5px; border-radius: var(--radius-sm); border-left: 3px solid currentColor; background: var(--surface-2); color: var(--stage-slate); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-item:hover { background: var(--accent-soft); }
+.cal-item.blue { color: var(--stage-blue); }
+.cal-item.indigo { color: var(--stage-indigo); }
+.cal-item.violet { color: var(--stage-violet); }
+.cal-item.amber { color: var(--stage-amber); }
+.cal-item.green { color: var(--stage-green); }
+.cal-item.red { color: var(--stage-red); }
+.cal-item strong, .cal-item { font-weight: 500; }
+.cal-more { font-size: 11px; color: var(--text-3); padding-left: 5px; }
+@media (max-width: 760px) {
+  .cal-cell { min-height: 64px; padding: 2px; }
+  .cal-item { font-size: 10.5px; padding: 1px 3px; }
+}

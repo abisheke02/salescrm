@@ -94,6 +94,9 @@ views:
     pageSize: 25
   kanban:
     groupBy: status
+  calendar:
+    dateField: appointment_date
+    timeField: appointment_time
 
 # Booked by staff. Nothing public writes to this entity.
 publicForm:

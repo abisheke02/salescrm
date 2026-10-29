@@ -146,6 +146,8 @@ views:
     pageSize: 25
   kanban:
     groupBy: status
+  calendar:
+    dateField: order_date
 
 publicForm:
   enabled: false

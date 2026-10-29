@@ -11,10 +11,11 @@
  * Hiding alone is not access control.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { DynamicForm } from '../../components/DynamicForm';
 import { Filters, KanbanView, ListView } from '../../components/views';
+import { CalendarView, monthRange } from '../../components/views/CalendarView';
 import { ImportDialog } from '../../features/importExport';
 import { downloadFile } from '../../features/importExport/csv';
 import { useToast } from '../../components/Toast';
@@ -27,7 +28,7 @@ import type {
   User,
 } from '../../types';
 
-type ViewMode = 'list' | 'kanban';
+type ViewMode = 'list' | 'kanban' | 'calendar';
 
 export default function EntityListPage() {
   const { entityKey = '' } = useParams();
@@ -38,6 +39,7 @@ export default function EntityListPage() {
   const [users, setUsers] = useState<User[]>([]);
   const [query, setQuery] = useState<ListQuery>({ page: 1, pageSize: 25 });
   const [view, setView] = useState<ViewMode>('list');
+  const [calendarMonth, setCalendarMonth] = useState(() => new Date());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -59,11 +61,28 @@ export default function EntityListPage() {
     setQuery({ page: 1, pageSize: 25 });
     setConfig(null);
     setError(null);
+    setView('list');
   }, [entityKey]);
 
   useEffect(() => {
     api.listUsers().then(setUsers);
   }, []);
+
+  const calendar = config?.views?.calendar;
+
+  // The calendar asks the server for one month, soonest first, instead of a page of 25.
+  const effectiveQuery = useMemo<ListQuery>(() => {
+    if (view !== 'calendar' || !calendar) return query;
+    return {
+      ...query,
+      ...monthRange(calendarMonth),
+      dateField: calendar.dateField,
+      sortField: undefined,
+      sortDirection: 'asc',
+      page: 1,
+      pageSize: 200,
+    };
+  }, [view, calendar, query, calendarMonth]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -71,7 +90,7 @@ export default function EntityListPage() {
     try {
       const schema = await api.getSchema(entityKey);
       setConfig(schema);
-      const page = await api.list(entityKey, query);
+      const page = await api.list(entityKey, effectiveQuery);
       setRows(page.rows);
       setTotal(page.total);
     } catch (err) {
@@ -81,7 +100,7 @@ export default function EntityListPage() {
     } finally {
       setLoading(false);
     }
-  }, [entityKey, query]);
+  }, [entityKey, effectiveQuery]);
 
   useEffect(() => {
     load();
@@ -194,6 +213,11 @@ export default function EntityListPage() {
             <button className={view === 'kanban' ? 'on' : ''} onClick={() => setView('kanban')}>
               Kanban
             </button>
+            {calendar && (
+              <button className={view === 'calendar' ? 'on' : ''} onClick={() => setView('calendar')}>
+                Calendar
+              </button>
+            )}
           </div>
           <button className="btn" onClick={handleExport} disabled={exporting}>
             {exporting ? 'Exporting…' : 'Export CSV'}
@@ -227,6 +251,16 @@ export default function EntityListPage() {
       <div className="card">
         {loading ? (
           <div className="empty">Loading…</div>
+        ) : view === 'calendar' && calendar ? (
+          <div className="card-pad">
+            <CalendarView
+              config={config}
+              settings={calendar}
+              rows={rows}
+              month={calendarMonth}
+              onMonthChange={setCalendarMonth}
+            />
+          </div>
         ) : view === 'list' ? (
           <ListView
             config={config}

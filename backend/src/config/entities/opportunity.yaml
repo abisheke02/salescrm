@@ -267,6 +267,8 @@ views:
     pageSize: 25
   kanban:
     groupBy: status
+  calendar:
+    dateField: expected_closure_date
 
 # Entered by the sales team. Enquiries reach this entity through the lead types and
 # the website capture API; nothing writes here from outside.

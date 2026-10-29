@@ -198,6 +198,8 @@ export interface EntityConfig {
   publicForm?: PublicFormConfig;
   permissions: PermissionConfig;
   whatsapp?: WhatsAppConfig;
+  /** Optional extra views. A calendar needs a date field to place records by. */
+  views?: { calendar?: { dateField: string; timeField?: string } };
 }
 
 /** The reduced schema served to unauthenticated public forms. */
@@ -235,6 +237,10 @@ export interface ListQuery {
   sortDirection?: 'asc' | 'desc';
   page?: number;
   pageSize?: number;
+  /** Only records whose date field falls in [from, to] (yyyy-mm-dd). Used by the calendar. */
+  dateField?: string;
+  from?: string;
+  to?: string;
 }
 
 export interface Paginated<T> {

@@ -5,7 +5,7 @@ Targets the Indian SMB verticals VisionNex already serves: fitness, food and
 restaurant, events, retail/fashion, real estate services.
 
 > **Status: backend core and generic UI working.** Records CRUD, auth, RBAC
-> and reports run against Postgres (373 tests passing). Public forms, user
+> and reports run against Postgres (375 tests passing). Public forms, user
 > management, scheduling and website lead capture are real. Broadcasts,
 > WhatsApp and import/export are still stubs or frontend mocks.
 > See [docs/PHASE0_STATUS.md](docs/PHASE0_STATUS.md) and

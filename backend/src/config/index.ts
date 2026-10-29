@@ -163,6 +163,21 @@ function validateEntity(config: EntityConfig, all: Map<string, EntityConfig>): v
     }
   }
 
+  // A calendar view places records by a real date field.
+  const calendar = (config.views as { calendar?: { dateField?: string; timeField?: string } } | undefined)
+    ?.calendar;
+  if (calendar) {
+    const dateField = config.fields.find((f) => f.name === calendar.dateField);
+    if (!dateField || dateField.type !== 'date') {
+      throw new ConfigError(
+        `${key}: views.calendar.dateField "${calendar.dateField}" must be a date field on this entity`,
+      );
+    }
+    if (calendar.timeField && !names.has(calendar.timeField)) {
+      throw new ConfigError(`${key}: views.calendar.timeField "${calendar.timeField}" is not a field`);
+    }
+  }
+
   // Public form may only expose fields that exist.
   for (const name of config.publicForm?.writableFields ?? []) {
     if (!names.has(name)) {
@@ -233,6 +248,7 @@ export function resolveExtends(
     // A child that declares no publicForm/permissions inherits the parent's.
     publicForm: config.publicForm ?? resolvedParent.publicForm,
     permissions: config.permissions ?? resolvedParent.permissions,
+    views: config.views ?? resolvedParent.views,
   };
 }
 

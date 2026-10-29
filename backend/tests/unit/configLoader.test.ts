@@ -24,6 +24,28 @@ describe('config loader — the real bundle', () => {
     }
   });
 
+  it('gives scheduling, deals, orders and leads a calendar placed by a real date field', () => {
+    loadConfig(CONFIG_DIR);
+    const expected: Record<string, string> = {
+      appointment: 'appointment_date',
+      opportunity: 'expected_closure_date',
+      order: 'order_date',
+      'general-lead': 'next_follow_up',
+    };
+    for (const [key, dateField] of Object.entries(expected)) {
+      const config = getEntity(key)!;
+      const calendar = (config.views as { calendar?: { dateField: string } }).calendar;
+      expect(calendar?.dateField, key).toBe(dateField);
+      expect(config.fields.find((f) => f.name === dateField)?.type, key).toBe('date');
+    }
+  });
+
+  it('inherits the calendar into a vertical lead type', () => {
+    loadConfig(CONFIG_DIR);
+    const gym = getEntity('gym-lead')!;
+    expect((gym.views as { calendar?: { dateField: string } } | undefined)?.calendar?.dateField).toBe('next_follow_up');
+  });
+
   it('keeps non-lead entities off the lead dashboard', () => {
     loadConfig(CONFIG_DIR);
     for (const key of ['appointment', 'staff', 'department', 'campaign']) {
