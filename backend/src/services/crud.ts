@@ -277,7 +277,7 @@ export async function create(
       promoted.full_name ?? null,
       promoted.phone ?? null,
       promoted.email ?? null,
-      promoted.source ?? 'manual',
+      promoted.source ?? (config.fields.some((f) => f.name === 'source') ? null : 'manual'),
       status,
       promoted.owner_id || null,
       promoted.next_follow_up || null,

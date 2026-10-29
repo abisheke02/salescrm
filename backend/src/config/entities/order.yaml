@@ -1,0 +1,154 @@
+# order.yaml - the closed-deal ledger
+#
+# Mirrors the Orders screen of the live Flask Pipeline Manager: one row per order won,
+# with value, margin and who sold it. Kept out of the dashboard counts, which are
+# about leads.
+
+key: order
+version: 1
+label: Order
+labelPlural: Orders
+icon: receipt
+description: A won order in the ledger, with value, margin and who sold it.
+dashboard: false
+
+fields:
+  - name: full_name
+    label: Client
+    type: text
+    required: true
+    validation: { minLength: 2, maxLength: 160 }
+    showInList: true
+    searchable: true
+
+  - name: order_date
+    label: Order date
+    type: date
+    required: true
+    showInList: true
+
+  - name: value
+    label: Value (INR)
+    type: currency
+    required: true
+    validation: { min: 0 }
+    showInList: true
+
+  - name: margin
+    label: Margin (INR)
+    type: currency
+    required: false
+    showInList: true
+
+  - name: owner_id
+    label: Sales by
+    type: user
+    required: false
+    showInList: true
+
+  - name: service
+    label: Service
+    type: select
+    required: false
+    options:
+      - Audit
+      - Managed Service
+      - Software Development
+      - Turnkey / Products
+      - Cloud Services
+      - Consulting
+      - Seewise
+    showInList: true
+
+  - name: sub_service
+    label: Sub service
+    type: select
+    required: false
+    options:
+      - VAPT
+      - Other Audit
+      - ISO Advisory
+      - SOC
+      - Training
+      - TA
+      - FMS
+      - Outsource
+      - RIMS
+      - DS
+      - Product
+      - Project
+      - Implementation
+      - Consulting
+      - Cloud
+      - AI Automation
+    showInList: false
+
+  - name: revenue_type
+    label: Revenue type
+    type: select
+    required: false
+    default: One Time
+    options: [One Time, Recurring, Partner]
+    showInList: false
+
+  - name: source
+    label: Source of lead
+    type: text
+    required: false
+    validation: { maxLength: 120 }
+    showInList: false
+
+  - name: relationship_by
+    label: Relationship by
+    type: text
+    required: false
+    validation: { maxLength: 64 }
+    showInList: false
+
+  - name: status
+    label: Status
+    type: select
+    required: true
+    default: active
+    options: [active, cancelled]
+    showInList: true
+    pipelineStage: true
+
+  - name: remarks
+    label: Remarks
+    type: textarea
+    required: false
+    validation: { maxLength: 2000 }
+
+pipeline:
+  field: status
+  stages:
+    - { value: active,    label: Active,    color: green }
+    - { value: cancelled, label: Cancelled, color: red, terminal: true }
+
+  transitions:
+    enforce: false
+    rules: {}
+
+views:
+  list:
+    defaultSort: { field: order_date, direction: desc }
+    pageSize: 25
+  kanban:
+    groupBy: status
+
+publicForm:
+  enabled: false
+  writableFields: []
+  onSubmit: {}
+
+# Orders carry money and margin, so changes stay with managers.
+permissions:
+  create: [admin, manager]
+  read:   [admin, manager, agent]
+  update: [admin, manager]
+  delete: [admin]
+
+  filters:
+    agent:
+      - { field: owner_id, operator: "==", value: current_user }

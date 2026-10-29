@@ -1,0 +1,276 @@
+# opportunity.yaml - a Visionnex sales opportunity (services and products deals)
+#
+# Mirrors the Pipeline record of the live Flask Pipeline Manager so its data can be
+# moved here (docs/MIGRATION_FROM_FLASK.md). Unlike the vertical lead types, this is
+# B2B: a named deal with a value, a service line and an expected closing date.
+#
+# The stage list is the Flask "Sales Stage" picklist. Transitions are NOT enforced:
+# the Flask app lets a card be dragged to any stage, and a sales team moves deals
+# back and forth (Negotiation back to Proposal, On Hold and back).
+
+key: opportunity
+version: 1
+label: Opportunity
+labelPlural: Opportunities
+icon: briefcase
+description: A sales opportunity for a service or product, with value and expected closing date.
+
+fields:
+  - name: full_name
+    label: Opportunity name
+    type: text
+    required: true
+    validation: { minLength: 2, maxLength: 200 }
+    showInList: true
+    searchable: true
+
+  - name: account_name
+    label: Account (client)
+    type: text
+    required: true
+    validation: { minLength: 2, maxLength: 160 }
+    showInList: true
+    searchable: true
+
+  - name: status
+    label: Stage
+    type: select
+    required: true
+    default: enquiry
+    options:
+      - enquiry
+      - qualified
+      - proposal_submitted
+      - negotiation
+      - verbal_commit
+      - closed_won
+      - closed_lost
+      - on_hold
+    showInList: true
+    pipelineStage: true
+
+  - name: value
+    label: Value (INR)
+    type: currency
+    required: false
+    validation: { min: 0 }
+    showInList: true
+
+  - name: probability
+    label: Probability (%)
+    type: number
+    required: false
+    validation: { min: 0, max: 100 }
+    showInList: false
+
+  - name: industry_vertical
+    label: Industry
+    type: select
+    required: false
+    options:
+      - Healthcare
+      - Manufacturing
+      - BFSI
+      - Education
+      - IT/ITES
+      - Retail & Apparel
+      - Hospitality
+      - Real Estate & Construction
+      - Energy & Utilities
+      - Pharma
+      - Professional Services
+      - Media & Entertainment
+      - Others
+    showInList: false
+
+  - name: service_line
+    label: Service line
+    type: select
+    required: false
+    options:
+      - Audit
+      - Managed Service
+      - Software Development
+      - Turnkey / Products
+      - Cloud Services
+      - Consulting
+      - Seewise
+    showInList: true
+
+  - name: sub_service
+    label: Sub service
+    type: select
+    required: false
+    options:
+      - VAPT
+      - Other Audit
+      - ISO Advisory
+      - SOC
+      - Training
+      - TA
+      - FMS
+      - Outsource
+      - RIMS
+      - DS
+      - Product
+      - Project
+      - Implementation
+      - Consulting
+      - Cloud
+      - AI Automation
+    showInList: false
+
+  - name: revenue_type
+    label: Revenue type
+    type: select
+    required: false
+    default: One Time
+    options: [One Time, Recurring, Partner]
+    showInList: false
+
+  - name: mrr
+    label: Monthly recurring (INR)
+    type: currency
+    required: false
+    validation: { min: 0 }
+    showInList: false
+
+  - name: margin
+    label: Margin (INR)
+    type: currency
+    required: false
+    showInList: false
+
+  - name: source
+    label: Source channel
+    type: select
+    required: false
+    options:
+      - Existing Client - Renewal
+      - Existing Client - Additional Business
+      - Inside Sales
+      - Employee Referral
+      - Online Enquiry
+      - Event / Connect
+      - Customer Reference
+      - Chalo - Existing School
+      - Chalo - Old Client
+    showInList: false
+
+  - name: partner_name
+    label: Partner
+    type: text
+    required: false
+    validation: { maxLength: 120 }
+    showInList: false
+
+  - name: owner_id
+    label: Owner
+    type: user
+    required: false
+    showInList: true
+
+  - name: account_manager
+    label: Account manager
+    type: text
+    required: false
+    validation: { maxLength: 64 }
+    showInList: false
+
+  - name: priority
+    label: Priority
+    type: select
+    required: false
+    default: Medium
+    options: [Critical, High, Medium, Low, New]
+    showInList: true
+
+  - name: enquiry_date
+    label: Enquiry date
+    type: date
+    required: false
+    showInList: false
+
+  - name: proposal_date
+    label: Proposal date
+    type: date
+    required: false
+    showInList: false
+
+  - name: expected_closure_date
+    label: Expected closure
+    type: date
+    required: false
+    showInList: true
+
+  - name: actual_close_date
+    label: Actual close date
+    type: date
+    required: false
+    showInList: false
+
+  - name: next_follow_up
+    label: Next follow-up
+    type: date
+    required: false
+    showInList: true
+
+  - name: next_action
+    label: Next action
+    type: text
+    required: false
+    validation: { maxLength: 255 }
+    showInList: false
+
+  - name: next_action_owner
+    label: Next action owner
+    type: text
+    required: false
+    validation: { maxLength: 64 }
+    showInList: false
+
+  - name: notes
+    label: Notes
+    type: textarea
+    required: false
+    validation: { maxLength: 5000 }
+
+pipeline:
+  field: status
+  stages:
+    - { value: enquiry,            label: Enquiry,                      color: slate }
+    - { value: qualified,          label: Qualified,                    color: blue }
+    - { value: proposal_submitted, label: Proposal Submitted,           color: indigo }
+    - { value: negotiation,        label: Negotiation,                  color: amber }
+    - { value: verbal_commit,      label: Verbal Commit / Awaiting PO,  color: amber }
+    - { value: closed_won,         label: Closed Won,                   color: green, terminal: true }
+    - { value: closed_lost,        label: Closed Lost,                  color: red,   terminal: true }
+    - { value: on_hold,            label: On Hold,                      color: slate }
+
+  transitions:
+    enforce: false
+    rules: {}
+
+views:
+  list:
+    defaultSort: { field: expected_closure_date, direction: asc }
+    pageSize: 25
+  kanban:
+    groupBy: status
+
+# Entered by the sales team. Enquiries reach this entity through the lead types and
+# the website capture API; nothing writes here from outside.
+publicForm:
+  enabled: false
+  writableFields: []
+  onSubmit: {}
+
+permissions:
+  create: [admin, manager, agent]
+  read:   [admin, manager, agent]
+  update: [admin, manager, agent]
+  delete: [admin]
+
+  filters:
+    agent:
+      - { field: owner_id, operator: "==", value: current_user }
