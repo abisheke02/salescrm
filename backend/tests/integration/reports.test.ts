@@ -41,6 +41,9 @@ run('reports against a real database', () => {
       interested_in: 'membership',
       status,
       source,
+      // Open stages need a follow-up date, and a referral names who referred.
+      ...(status !== 'new' ? { next_follow_up: '2026-12-10' } : {}),
+      ...(source === 'referral' ? { referred_by: 'A customer' } : {}),
       ...(owner ? { owner_id: owner.id } : {}),
     });
   }

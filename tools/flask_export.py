@@ -42,6 +42,10 @@ STAGES = {
 }
 
 # new field name -> old column
+#
+# account_manager, next_action_owner and relationship_by are not carried over:
+# they were free-text names in Flask and are user links here. Set them in the
+# CRM after import (owner_id is already matched to a user by the importer).
 OPPORTUNITY = [
     ("legacy_id", "opportunity_id"),
     ("full_name", "opportunity_name"),
@@ -58,7 +62,6 @@ OPPORTUNITY = [
     ("source", "source_channel"),
     ("partner_name", "partner_name"),
     ("owner_id", "owner"),
-    ("account_manager", "account_manager"),
     ("priority", "priority"),
     ("enquiry_date", "enquiry_date"),
     ("proposal_date", "proposal_date"),
@@ -66,7 +69,6 @@ OPPORTUNITY = [
     ("actual_close_date", "actual_close_date"),
     ("next_follow_up", "next_followup_date"),
     ("next_action", "next_action"),
-    ("next_action_owner", "next_action_owner"),
     ("notes", "notes"),
 ]
 
@@ -81,7 +83,6 @@ ORDER = [
     ("sub_service", "sub_service"),
     ("revenue_type", "revenue_type"),
     ("source", "source_of_lead"),
-    ("relationship_by", "relationship_by"),
     ("remarks", "remarks"),
 ]
 

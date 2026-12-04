@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { listEntities, loadConfig, validateNavigation } from '../../src/config/index.js';
+import { activeEntities, loadConfig, validateNavigation } from '../../src/config/index.js';
 import { ConfigError, type NavigationConfig } from '../../src/config/types.js';
 import { buildNavigation } from '../../src/services/navigation.js';
 
@@ -10,16 +10,17 @@ const CONFIG_DIR = join(here, '../../src/config');
 
 function shipped() {
   const registry = loadConfig(CONFIG_DIR);
-  return { nav: registry.navigation!, entities: listEntities() };
+  return { nav: registry.navigation!, entities: activeEntities() };
 }
 
 describe('navigation - the shipped config', () => {
-  it('groups the sidebar as Home, Sales, Scheduling, Marketing, Performance, Settings', () => {
+  it('groups the sidebar as Home, Sales, Website, Orders & billing, Marketing, Performance, Settings', () => {
     const { nav, entities } = shipped();
     expect(buildNavigation(nav, entities, 'admin').map((g) => g.label)).toEqual([
       'Home',
       'Sales',
-      'Scheduling',
+      'Website',
+      'Orders & billing',
       'Marketing',
       'Performance',
       'Settings',
@@ -32,27 +33,50 @@ describe('navigation - the shipped config', () => {
     const paths = (label: string) => groups.find((g) => g.label === label)!.links.map((l) => l.path);
     expect(paths('Home')).toEqual(['/dashboard', '/followups']);
     expect(paths('Performance')).toEqual(['/reports']);
-    expect(paths('Settings')).toEqual(['/user-management', '/integrations', '/admin']);
-    expect(paths('Marketing').slice(0, 2)).toEqual(['/forms', '/broadcasts']);
+    expect(paths('Settings')).toEqual(['/user-management', '/integrations/website', '/connections', '/admin']);
+    // Forms, Broadcasts and Integrations run on sample data, so they are not offered.
+    expect(paths('Marketing')).toEqual(['/campaign', '/f/general-lead']);
+    expect(paths('Orders & billing')).toEqual(['/order', '/invoice']);
   });
 
-  it('keeps appointments, staff and departments out of Sales and in Scheduling', () => {
+  it('lists Sales in the order the YAML gives: one enquiry list, then accounts to deals', () => {
     const { nav, entities } = shipped();
-    const groups = buildNavigation(nav, entities, 'admin');
-    const paths = (label: string) => groups.find((g) => g.label === label)!.links.map((l) => l.path);
-    expect(paths('Scheduling').sort()).toEqual(['/appointment', '/department', '/staff']);
-    expect(paths('Sales')).not.toContain('/appointment');
-    expect(paths('Sales')).not.toContain('/staff');
-    expect(paths('Sales')).toContain('/gym-lead');
+    const sales = buildNavigation(nav, entities, 'admin').find((g) => g.label === 'Sales')!;
+    expect(sales.links.map((l) => l.path)).toEqual([
+      '/general-lead',
+      '/account',
+      '/contact',
+      '/opportunity',
+    ]);
+  });
+
+  it('shows no hidden entity anywhere, and drops a group left empty', () => {
+    const { nav, entities } = shipped();
+    const paths = buildNavigation(nav, entities, 'admin').flatMap((g) => g.links.map((l) => l.path));
+    for (const key of ['gym-lead', 'restaurant-lead', 'real-estate-lead', 'appointment', 'staff', 'department']) {
+      expect(paths).not.toContain(`/${key}`);
+      expect(paths).not.toContain(`/f/${key}`);
+    }
+    expect(paths).toContain('/f/general-lead');
+  });
+
+  it('puts Scheduling back when its entities are shown again', () => {
+    const registry = loadConfig(CONFIG_DIR);
+    const all = [...registry.entities.values()];
+    const labels = buildNavigation(registry.navigation!, all, 'admin').map((g) => g.label);
+    expect(labels).toContain('Scheduling');
   });
 
   it('hides the Settings group entirely from an agent', () => {
     const { nav, entities } = shipped();
     const labels = buildNavigation(nav, entities, 'agent').map((g) => g.label);
     expect(labels).not.toContain('Settings');
-    // Agents still see the live public form links, but not the Forms or Broadcasts consoles.
+    // Agents still see campaigns and the live public form link.
     const marketing = buildNavigation(nav, entities, 'agent').find((g) => g.label === 'Marketing')!;
-    expect(marketing.links.every((l) => l.external)).toBe(true);
+    const paths = marketing.links.map((l) => l.path);
+    expect(paths).not.toContain('/forms');
+    expect(paths).not.toContain('/broadcasts');
+    expect(marketing.links.filter((l) => !l.external).map((l) => l.path)).toEqual(['/campaign']);
   });
 
   it('hides admin-only pages from an agent', () => {

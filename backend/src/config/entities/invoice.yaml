@@ -1,0 +1,176 @@
+# invoice.yaml - what a client owes, and whether it has been paid.
+#
+# Feeds Payments Due: unpaid invoices past their due date, per account manager.
+# GST: 18% of the amount while "18% GST" is ticked (the default), worked out by
+# the server; untick it for a GST-free invoice (e.g. an export). The invoice
+# number is given automatically when left empty: INV-2026-0001, ...
+# A new order raises its draft invoice by itself (order.yaml onStage).
+
+key: invoice
+version: 1
+label: Invoice
+labelPlural: Invoices
+icon: file-text
+description: A bill raised to an account, with due date, amount and payment status.
+dashboard: false
+
+fields:
+  - name: full_name
+    label: Invoice number
+    type: text
+    required: true
+    autoNumber: { prefix: INV- }
+    validation: { minLength: 1, maxLength: 40 }
+    showInList: true
+    searchable: true
+
+  - name: account
+    label: Account
+    type: lookup
+    lookupEntity: account
+    lookupDisplayField: full_name
+    required: false
+    showInList: true
+
+  - name: order
+    label: Order
+    type: lookup
+    lookupEntity: order
+    lookupDisplayField: full_name
+    required: false
+
+  - name: invoice_date
+    label: Invoice date
+    type: date
+    required: true
+    showInList: true
+
+  - name: due_date
+    label: Due date
+    type: date
+    required: true
+    showInList: true
+
+  - name: amount
+    label: Amount before GST (INR)
+    type: currency
+    required: true
+    validation: { min: 0 }
+    showInList: true
+
+  - name: gst_applied
+    label: 18% GST
+    type: boolean
+    required: false
+    default: true
+    besideField: gst_amount
+
+  - name: gst_amount
+    label: GST (INR)
+    type: currency
+    calculated: true
+    formula: "IF(gst_applied, ROUND(amount * 0.18, 2), 0)"
+
+  - name: total_amount
+    label: Total incl. GST (INR)
+    type: currency
+    calculated: true
+    formula: "amount + COALESCE(gst_amount, 0)"
+    showInList: true
+
+  - name: paid_amount
+    label: Paid so far (INR)
+    type: currency
+    required: false
+    validation: { min: 0 }
+    showInList: true
+
+  - name: balance_due
+    label: Balance due (INR)
+    type: currency
+    calculated: true
+    formula: "MAX(total_amount - COALESCE(paid_amount, 0), 0)"
+    showInList: true
+
+  - name: status
+    label: Status
+    type: select
+    required: true
+    default: sent
+    options: [draft, sent, part_paid, paid, cancelled]
+    showInList: true
+    pipelineStage: true
+
+  - name: owner_id
+    label: Chased by
+    type: user
+    required: false
+    showInList: true
+
+  - name: next_follow_up
+    label: Next payment follow-up
+    type: date
+    required: false
+    showInList: true
+
+  - name: notes
+    label: Notes
+    type: textarea
+    required: false
+    validation: { maxLength: 2000 }
+
+pipeline:
+  field: status
+  stages:
+    - { value: draft,     label: Draft,     color: slate }
+    - { value: sent,      label: Sent,      color: blue }
+    - { value: part_paid, label: Part paid, color: amber }
+    - { value: paid,      label: Paid,      color: green, terminal: true }
+    - { value: cancelled, label: Cancelled, color: red,   terminal: true }
+  transitions:
+    enforce: false
+    rules: {}
+
+views:
+  list:
+    defaultSort: { field: due_date, direction: asc }
+    pageSize: 25
+  kanban:
+    groupBy: status
+  calendar:
+    dateField: due_date
+
+notes:
+  enabled: true
+
+publicForm:
+  enabled: false
+  writableFields: []
+  onSubmit: {}
+
+# Money: managers raise and change invoices; agents see the ones they chase.
+permissions:
+  create: [admin, manager]
+  read:   [admin, manager, agent]
+  update: [admin, manager]
+  delete: [admin]
+
+  filters:
+    agent:
+      - { field: owner_id, operator: "==", value: current_user }
+
+# Stat cards at the top of the list and on the dashboard.
+kpis:
+  - { label: Balance due, icon: wallet, tone: amber, measure: sum, field: balance_due, status: [sent, part_paid], hint: Sent and part-paid }
+  - { label: Overdue amount, icon: alarm, tone: red, measure: sum, field: balance_due, status: [sent, part_paid], overdue: due_date, hint: Past the due date }
+  - { label: Overdue invoices, icon: file-warning, tone: red, status: [sent, part_paid], overdue: due_date }
+  - { label: Billed this FY, icon: file-text, tone: blue, measure: sum, field: total_amount, period: this_fy, periodField: invoice_date, status: [sent, part_paid, paid], hint: Incl. GST }
+  - { label: Collected this FY, icon: badge-check, tone: green, measure: sum, field: paid_amount, period: this_fy, periodField: invoice_date }
+  - { label: Drafts to check, icon: pencil, tone: slate, status: [draft], hint: Raised from orders }
+
+# Charts under the stat cards on the list page. Drafts and cancelled invoices are
+# left out. There is no payment date, so "collected" is counted in the month the
+# invoice was raised.
+charts:
+  - { kind: compare, field: total_amount, compareField: paid_amount, dateField: invoice_date, months: 6, status: [sent, part_paid, paid], title: Billed vs collected }
+  - { kind: valueBy, field: balance_due, groupBy: account, limit: 10, status: [sent, part_paid], title: Who owes us most }

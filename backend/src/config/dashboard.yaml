@@ -1,0 +1,33 @@
+# dashboard.yaml - the charts at the top of the dashboard.
+#
+# Each chart is optional; delete a block to drop it. Entities, fields and stages
+# named here are checked at boot. Numbers are always in the viewer's row scope,
+# and a chart over a list the viewer cannot open is left out.
+
+# Where enquiries drop off. Each step counts records by their CURRENT stage
+# (an enquiry lost after qualifying counts only as an enquiry).
+funnel:
+  title: Sales funnel
+  steps:
+    - { label: Enquiries,     entity: general-lead }
+    - { label: Qualified,     entity: general-lead, status: [qualified, proposal, won] }
+    - { label: Proposal sent, entity: general-lead, status: [proposal, won] }
+    - { label: Deals,         entity: opportunity }
+    - { label: Won,           entity: opportunity, stage: won }
+
+# Are sales growing? Order value per month, active orders only.
+trend:
+  title: Order value by month
+  entity: order
+  field: value
+  dateField: order_date
+  status: [active]
+  months: 12
+
+# How old is the money owed to us? Unpaid balance by days past the due date.
+ageing:
+  title: Payments due by age
+  entity: invoice
+  amountField: balance_due
+  dueField: due_date
+  status: [sent, part_paid]

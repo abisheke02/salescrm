@@ -23,6 +23,7 @@ import { errorHandler, recordsRouter } from './api/records.js';
 import { getRegistry, loadConfig } from './config/index.js';
 import { query } from './db/index.js';
 import { generatePassword, hashPassword } from './services/auth.js';
+import { startHqSyncWorker } from './services/hqSync.js';
 
 loadEnv();
 
@@ -122,6 +123,9 @@ async function main(): Promise<void> {
   }
 
   await seedFirstAdmin();
+
+  // Deals → HQ: retries anything HQ did not take the first time (off unless HQ_* is set).
+  startHqSyncWorker();
 
   const port = Number(process.env.PORT ?? 4000);
   createApp().listen(port, () => {

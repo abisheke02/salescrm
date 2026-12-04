@@ -1,8 +1,8 @@
 # opportunity.yaml - a Visionnex sales opportunity (services and products deals)
 #
-# Mirrors the Pipeline record of the live Flask Pipeline Manager so its data can be
-# moved here (docs/MIGRATION_FROM_FLASK.md). Unlike the vertical lead types, this is
-# B2B: a named deal with a value, a service line and an expected closing date.
+# B2B: a named deal with a value, a service line and an expected closing date,
+# linked to an account and a contact. Reaching Closed Won creates its order
+# automatically (onStage below), once.
 #
 # The stage list is the Flask "Sales Stage" picklist. Transitions are NOT enforced:
 # the Flask app lets a card be dragged to any stage, and a sales team moves deals
@@ -24,12 +24,28 @@ fields:
     showInList: true
     searchable: true
 
-  - name: account_name
-    label: Account (client)
-    type: text
-    required: true
-    validation: { minLength: 2, maxLength: 160 }
+  - name: account
+    label: Account
+    type: lookup
+    lookupEntity: account
+    lookupDisplayField: full_name
+    required: false
     showInList: true
+
+  - name: contact
+    label: Contact
+    type: lookup
+    lookupEntity: contact
+    lookupDisplayField: full_name
+    required: false
+
+  # Free-text client name, for deals not yet linked to an account (and for data
+  # brought over from older systems). Prefer the Account link.
+  - name: account_name
+    label: Client name (if no account)
+    type: text
+    required: false
+    validation: { maxLength: 160 }
     searchable: true
 
   - name: status
@@ -49,8 +65,24 @@ fields:
     showInList: true
     pipelineStage: true
 
+  - name: label
+    label: Label
+    type: select
+    filterable: true
+    required: false
+    default: warm
+    options: [hot, warm, cold]
+    showInList: true
+
+  - name: currency
+    label: Currency
+    type: select
+    required: false
+    default: INR
+    options: [INR, USD, AED, GBP, EUR, AUD, SGD]
+
   - name: value
-    label: Value (INR)
+    label: Value
     type: currency
     required: false
     validation: { min: 0 }
@@ -66,57 +98,81 @@ fields:
   - name: industry_vertical
     label: Industry
     type: select
+    filterable: true
     required: false
     options:
-      - Healthcare
-      - Manufacturing
-      - BFSI
+      - Retail
+      - Restaurants & Food
+      - Healthcare & Clinics
       - Education
-      - IT/ITES
-      - Retail & Apparel
-      - Hospitality
-      - Real Estate & Construction
-      - Energy & Utilities
-      - Pharma
+      - Real Estate
+      - Manufacturing
+      - Gyms & Fitness
       - Professional Services
-      - Media & Entertainment
+      - IT/ITES
+      - Hospitality
       - Others
     showInList: false
 
-  - name: service_line
-    label: Service line
+  # What they want: a Product or a Service, then which one. The second list
+  # only offers what belongs to the first (optionsBy). Edit these two lists to
+  # change what Visionnex sells; deals and orders use the same lists.
+  - name: offering_type
+    label: Product or service
     type: select
     required: false
-    options:
-      - Audit
-      - Managed Service
-      - Software Development
-      - Turnkey / Products
-      - Cloud Services
-      - Consulting
-      - Seewise
+    options: [product, service]
+    filterable: true
+    showInList: false
+
+  - name: service_line
+    label: Product / service
+    type: select
+    required: false
+    filterable: true
     showInList: true
+    options:
+      - Billing CRM
+      - Sales CRM
+      - Finance Management Software
+      - "Gym CRM (FitNex)"
+      - "Real Estate CRM (PlotNex)"
+      - Website Development
+      - Digital Marketing
+      - "Meta & Google Ads"
+      - AI Development
+    optionsBy:
+      field: offering_type
+      options:
+        product:
+          - Billing CRM
+          - Sales CRM
+          - Finance Management Software
+          - "Gym CRM (FitNex)"
+          - "Real Estate CRM (PlotNex)"
+        service:
+          - Website Development
+          - Digital Marketing
+          - "Meta & Google Ads"
+          - AI Development
 
   - name: sub_service
     label: Sub service
     type: select
     required: false
     options:
-      - VAPT
-      - Other Audit
-      - ISO Advisory
-      - SOC
-      - Training
-      - TA
-      - FMS
-      - Outsource
-      - RIMS
-      - DS
-      - Product
-      - Project
+      - Product Licence
       - Implementation
-      - Consulting
-      - Cloud
+      - Customisation
+      - Support & AMC
+      - SEO
+      - Social Media Management
+      - Meta Ads
+      - Google Ads
+      - Website Design
+      - E-commerce Website
+      - Website Maintenance
+      - AI Chatbot
       - AI Automation
     showInList: false
 
@@ -148,13 +204,15 @@ fields:
     options:
       - Existing Client - Renewal
       - Existing Client - Additional Business
+      - Website Enquiry
+      - Meta Ads Lead
+      - Google Ads Lead
+      - Referral
+      - Partner
       - Inside Sales
-      - Employee Referral
-      - Online Enquiry
+      - Cold Call
       - Event / Connect
-      - Customer Reference
-      - Chalo - Existing School
-      - Chalo - Old Client
+      - WhatsApp
     showInList: false
 
   - name: partner_name
@@ -170,16 +228,38 @@ fields:
     required: false
     showInList: true
 
-  - name: account_manager
-    label: Account manager
+  # One list of people: these are users, never free-text names (UX review, item 8).
+  - name: inside_sales
+    label: Inside sales
+    type: user
+    required: false
+    showInList: false
+
+  - name: city
+    label: City
     type: text
     required: false
-    validation: { maxLength: 64 }
+    validation: { maxLength: 80 }
+    showInList: false
+
+  - name: reason_lost
+    label: Reason lost
+    type: select
+    filterable: true
+    required: false
+    options:
+      - Price
+      - Lost to a competitor
+      - No budget
+      - No decision / went quiet
+      - Requirement changed
+      - Other
     showInList: false
 
   - name: priority
     label: Priority
     type: select
+    filterable: true
     required: false
     default: Medium
     options: [Critical, High, Medium, Low, New]
@@ -224,9 +304,8 @@ fields:
 
   - name: next_action_owner
     label: Next action owner
-    type: text
+    type: user
     required: false
-    validation: { maxLength: 64 }
     showInList: false
 
   - name: notes
@@ -235,8 +314,8 @@ fields:
     required: false
     validation: { maxLength: 5000 }
 
-  # Opportunity ID in the old Flask Pipeline Manager. Lets a migration be re-run safely: a
-  # row whose legacy_id already exists is skipped as a duplicate.
+  # ID in an older system this deal was imported from. Lets an import be re-run
+  # safely: a row whose legacy_id already exists is skipped as a duplicate.
   - name: legacy_id
     label: Legacy ID
     type: text
@@ -270,6 +349,34 @@ views:
   calendar:
     dateField: expected_closure_date
 
+# Closed Won creates the order, once. Moving the deal out of Closed Won and back
+# does not create a second order (linkField). If the order cannot be created (for
+# example the deal has no value) the deal is still saved and the reason is shown
+# in its history.
+onStage:
+  closed_won:
+    create:
+      entity: order
+      linkField: opportunity
+      map:
+        opportunity: "@self"
+        full_name: account_name|full_name
+        account: account
+        order_date: "@today"
+        value: value
+        margin: margin
+        currency: currency
+        owner_id: owner_id
+        offering_type: offering_type
+        service: service_line
+        sub_service: sub_service
+        revenue_type: revenue_type
+        source: source
+        status: "=active"
+
+notes:
+  enabled: true
+
 # Entered by the sales team. Enquiries reach this entity through the lead types and
 # the website capture API; nothing writes here from outside.
 publicForm:
@@ -286,3 +393,17 @@ permissions:
   filters:
     agent:
       - { field: owner_id, operator: "==", value: current_user }
+
+# Stat cards at the top of the list and on the dashboard.
+kpis:
+  - { label: Open deals, icon: layers, tone: blue, stage: open }
+  - { label: Pipeline value, icon: wallet, tone: violet, measure: sum, field: value, stage: open, hint: Open deals }
+  - { label: Won value, icon: trophy, tone: green, measure: sum, field: value, stage: won, hint: Closed won }
+  - { label: Follow-up due, icon: alarm, tone: amber, followUpDue: true, hint: Today or overdue }
+  - { label: Win rate, icon: trending-up, tone: teal, measure: rate, hint: Won of all deals }
+
+# Charts under the stat cards on the list page.
+charts:
+  - { kind: stageValue, field: value, title: Pipeline value by stage }
+  - { kind: upcoming, field: value, dateField: expected_closure_date, months: 6, title: Expected closures }
+  - { field: reason_lost, stage: lost, title: Why deals are lost }

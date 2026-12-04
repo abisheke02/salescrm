@@ -1,0 +1,117 @@
+# job-application.yaml - a copy of each careers-form application from our website.
+#
+# Hiring itself is run in VisionNex HQ (the website sends every application there
+# too). This copy lets the team see applications next to the other website
+# arrivals in the Website leads queue. API-only: no hosted form, filled only
+# through the website's API key.
+
+key: job-application
+version: 1
+label: Job application
+labelPlural: Job applications
+icon: briefcase
+description: Careers-form applications from the website (hiring is run in HQ).
+dashboard: false
+
+fields:
+  - name: full_name
+    label: Name
+    type: text
+    required: true
+    validation: { minLength: 2, maxLength: 120 }
+    showInList: true
+    searchable: true
+
+  - name: phone
+    label: Phone
+    type: phone
+    required: true
+    validation: { pattern: '^\+?[0-9]{10,15}$' }
+    showInList: true
+    searchable: true
+
+  - name: email
+    label: Email
+    type: email
+    showInList: true
+    searchable: true
+
+  - name: role_applied
+    label: Applied for
+    type: text
+    required: true
+    validation: { maxLength: 150 }
+    showInList: true
+    filterable: true
+
+  - name: qualification
+    label: Qualification
+    type: text
+    validation: { maxLength: 200 }
+
+  - name: address
+    label: Address
+    type: text
+    validation: { maxLength: 300 }
+
+  - name: relocation
+    label: Willing to relocate
+    type: text
+    validation: { maxLength: 50 }
+
+  - name: linkedin
+    label: LinkedIn
+    type: text
+    validation: { maxLength: 300 }
+
+  - name: heard_via
+    label: Heard via
+    type: text
+    validation: { maxLength: 200 }
+
+  - name: resume_link
+    label: Resume
+    type: text
+    validation: { maxLength: 300 }
+
+  - name: notes
+    label: About them
+    type: textarea
+    validation: { maxLength: 5000 }
+
+  - name: status
+    label: Status
+    type: select
+    required: true
+    default: new
+    options: [new, seen, forwarded, rejected]
+    showInList: true
+    pipelineStage: true
+
+pipeline:
+  field: status
+  stages:
+    - { value: new,       label: New,          color: slate }
+    - { value: seen,      label: Seen,         color: blue }
+    - { value: forwarded, label: Sent to HR,   color: green, terminal: true }
+    - { value: rejected,  label: Not suitable, color: red,   terminal: true }
+
+views:
+  list:
+    defaultSort: { field: created_at, direction: desc }
+    pageSize: 25
+
+publicForm:
+  enabled: true
+  hosted: false
+  writableFields: [full_name, phone, email, role_applied, qualification, address, relocation, linkedin, heard_via, resume_link, notes]
+  onSubmit:
+    setSource: web_form
+    setStatus: new
+    route: false
+
+permissions:
+  create: [admin, manager]
+  read:   [admin, manager]
+  update: [admin, manager]
+  delete: [admin]

@@ -34,6 +34,15 @@ function unwrapNumeric(value: unknown): number {
   return Number(value);
 }
 
+/** True when the field must have a value given the rest of the payload. */
+export function isRequired(field: FieldConfig, payload: Record<string, unknown>): boolean {
+  if (field.required) return true;
+  const when = field.requiredWhen;
+  if (!when) return false;
+  const other = payload[when.field];
+  return !isEmpty(other) && when.in.includes(String(other));
+}
+
 export function validate(
   config: EntityConfig,
   payload: Record<string, unknown>,
@@ -65,7 +74,7 @@ export function validate(
 
     if (options.partial && absent) continue;
 
-    if (field.required && isEmpty(raw)) {
+    if (isRequired(field, payload) && isEmpty(raw)) {
       errors[field.name] = `${field.label} is required`;
       continue;
     }
@@ -98,6 +107,16 @@ export function validate(
       case 'select':
         if (field.options && !field.options.includes(String(raw))) {
           errors[field.name] = `${field.label} is not one of the allowed options`;
+        } else if (field.optionsBy) {
+          // Linked dropdown: e.g. "Website" is only valid when the type is Service.
+          const parentValue = payload[field.optionsBy.field];
+          const allowed =
+            parentValue === undefined || parentValue === null || parentValue === ''
+              ? undefined
+              : field.optionsBy.options[String(parentValue)];
+          if (allowed && !allowed.includes(String(raw))) {
+            errors[field.name] = `${field.label} "${raw}" does not belong to ${String(parentValue)}`;
+          }
         }
         break;
 

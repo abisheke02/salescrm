@@ -156,6 +156,9 @@ async function main(): Promise<void> {
         phone: `+91900000${block.phoneBase + i}`,
         source: ['web_form', 'whatsapp', 'referral'][i % 3],
         status: i % 2 === 0 ? 'new' : 'contacted',
+        // The intake rules: an open stage has a follow-up date, a referral names who referred.
+        ...(i % 2 === 0 ? {} : { next_follow_up: new Date(Date.now() + (i % 7) * 86_400_000).toISOString().slice(0, 10) }),
+        ...(i % 3 === 2 ? { referred_by: 'An existing client' } : {}),
         ...(block.owner ? { owner_id: ids[block.owner] } : {}),
         ...slot.data,
       });

@@ -14,17 +14,21 @@
  *   - Deletes are soft by default.
  */
 
-import type { EntityConfig } from '../config/types.js';
+import { getEntity } from '../config/index.js';
+import type { ChartConfig, EntityConfig, FieldMap, KpiConfig } from '../config/types.js';
 import { query } from '../db/index.js';
+import { queueForHq } from './hqSync.js';
 import {
   PROMOTED_COLUMNS,
   applyCreatorScope,
   assertCan,
+  can,
   assertWritableFields,
   rowFilterSql,
   stripHidden,
   type Actor,
 } from '../middleware/rbac.js';
+import { compileFormula } from './formulaEngine.js';
 import { routeLead } from './routingStore.js';
 import { assertTransitionAllowed, assertValidInitialStage } from './transitions.js';
 import { applyDefaults, normalize, validate } from './validation.js';
@@ -71,6 +75,8 @@ export interface RecordRow {
 }
 
 export interface ListQuery {
+  /** Tabs above a list: open = not closed; won / lost = closed green / red stages. */
+  stageGroup?: 'open' | 'won' | 'lost';
   search?: string;
   status?: string;
   source?: string;
@@ -83,9 +89,143 @@ export interface ListQuery {
   dateField?: string;
   from?: string;
   to?: string;
+  /** Lookup-field filters, `{account: <id>}`: the records linked to one record. */
+  links?: Record<string, string>;
+  /** Dropdown filters, `{offering: 'Billing CRM'}`, on fields marked `filterable`. */
+  fields?: Record<string, string>;
+  /**
+   * The records a stat card counts: `kpis[kpi]` of this entity. Same rules as the
+   * card, so the list total matches the card's number.
+   */
+  kpi?: number;
+}
+
+/**
+ * SQL for a filterable select field. The name is checked against config, never
+ * taken raw; promoted columns are read directly, the rest from `data`.
+ */
+function selectExpression(config: EntityConfig, name: string): string {
+  const field = config.fields.find((f) => f.name === name);
+  if (!field || field.type !== 'select' || !field.filterable || !/^[a-z_][a-z0-9_]*$/.test(name)) {
+    throw new ValidationFailed({ [name]: `"${name}" cannot be filtered on ${config.key}` });
+  }
+  return PROMOTED_COLUMNS.has(name) ? `"${name}"` : `data->>'${name}'`;
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Writes made by the engine itself (convert, stage hooks), not typed by a user. */
+export interface WriteOptions {
+  /**
+   * Skip the actor's create permission and writable-field checks. Only for
+   * records the configuration says must exist - an agent closing a deal still
+   * gets the order created even though agents cannot create orders by hand.
+   */
+  system?: boolean;
+}
+
+/**
+ * Every lookup value must be the id of a live record of the configured entity
+ * that this user can see. Without this check a lookup could point at another
+ * entity's record, a deleted one, or one outside the user's scope.
+ */
+async function checkLookups(
+  config: EntityConfig,
+  actor: Actor,
+  payload: Record<string, unknown>,
+  system: boolean,
+): Promise<void> {
+  const errors: Record<string, string> = {};
+  for (const field of config.fields) {
+    if (field.type !== 'lookup') continue;
+    const value = payload[field.name];
+    if (value === undefined || value === null || value === '') continue;
+    if (typeof value !== 'string' || !UUID.test(value)) {
+      errors[field.name] = `${field.label} must be chosen from the list`;
+      continue;
+    }
+    const target = getEntity(field.lookupEntity!);
+    if (!target) {
+      errors[field.name] = `${field.label} links to an unknown record type`;
+      continue;
+    }
+    const values: unknown[] = [target.key, value];
+    let scopeClause = '';
+    if (!system) {
+      if (!can(target, 'read', actor)) {
+        errors[field.name] = `You cannot link to ${target.labelPlural.toLowerCase()}`;
+        continue;
+      }
+      const scope = rowFilterSql(target, actor, 3);
+      if (scope.text) {
+        scopeClause = ` AND ${scope.text}`;
+        values.push(...scope.values);
+      }
+    }
+    const found = await query(
+      `SELECT 1 FROM records WHERE entity_key = $1 AND id = $2 AND deleted_at IS NULL${scopeClause}`,
+      values,
+    );
+    if (found.rowCount === 0) errors[field.name] = `${field.label} was not found`;
+  }
+  if (Object.keys(errors).length > 0) throw new ValidationFailed(errors);
+}
+
+export function canRead(config: EntityConfig, actor: Actor): boolean {
+  return can(config, 'read', actor);
+}
+
+/** A linked record's display name, as sent with each row. */
+export interface LinkRef {
+  id: string;
+  entity: string;
+  name: string;
+}
+
+/**
+ * Resolve every lookup value on these rows to a name, in one query per target
+ * entity. Names of records the user may not read are left out, so a link never
+ * reveals a record the user could not open.
+ */
+export async function withLinks<T extends RecordRow>(
+  config: EntityConfig,
+  actor: Actor,
+  rows: T[],
+): Promise<(T & { links: Record<string, LinkRef> })[]> {
+  const lookups = config.fields.filter((f) => f.type === 'lookup');
+  const out = rows.map((r) => ({ ...r, links: {} as Record<string, LinkRef> }));
+  if (lookups.length === 0 || rows.length === 0) return out;
+
+  for (const field of lookups) {
+    const target = getEntity(field.lookupEntity!);
+    if (!target || !can(target, 'read', actor)) continue;
+    const ids = [
+      ...new Set(
+        rows
+          .map((r) => r.data?.[field.name])
+          .filter((v): v is string => typeof v === 'string' && UUID.test(v)),
+      ),
+    ];
+    if (ids.length === 0) continue;
+    const values: unknown[] = [target.key, ids];
+    const scope = rowFilterSql(target, actor, 3);
+    const result = await query<{ id: string; name: string }>(
+      `SELECT id, full_name AS name FROM records
+       WHERE entity_key = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL
+       ${scope.text ? `AND ${scope.text}` : ''}`,
+      [...values, ...scope.values],
+    );
+    const names = new Map(result.rows.map((r) => [r.id, r.name]));
+    for (const row of out) {
+      const id = row.data?.[field.name];
+      if (typeof id === 'string' && names.has(id)) {
+        row.links[field.name] = { id, entity: target.key, name: names.get(id) ?? '' };
+      }
+    }
+  }
+  return out;
+}
 
 /** SQL for a declared date field, or null. The name comes from config, never from the caller's text. */
 function dateExpression(config: EntityConfig, field: string): string | null {
@@ -171,6 +311,13 @@ export async function list(
     values.push(q.status);
     i += 1;
   }
+  if (q.stageGroup) {
+    const group = stageGroups(config);
+    if (q.stageGroup === 'open') where.push(`(status IS NULL OR status <> ALL($${i}))`);
+    else where.push(`status = ANY($${i})`);
+    values.push(q.stageGroup === 'open' ? group.terminal : group[q.stageGroup]);
+    i += 1;
+  }
   if (q.source) {
     where.push(`source = $${i}`);
     values.push(q.source);
@@ -187,6 +334,33 @@ export async function list(
     where.push(`(full_name ILIKE $${i} OR phone ILIKE $${i} OR email ILIKE $${i})`);
     values.push(`%${q.search}%`);
     i += 1;
+  }
+  for (const [name, value] of Object.entries(q.fields ?? {})) {
+    where.push(`${selectExpression(config, name)} = $${i}`);
+    values.push(value);
+    i += 1;
+  }
+  for (const [name, id] of Object.entries(q.links ?? {})) {
+    // The field name must be a declared lookup; it is never taken raw into SQL.
+    const field = config.fields.find((f) => f.name === name && f.type === 'lookup');
+    if (!field || !/^[a-z_][a-z0-9_]*$/.test(name)) {
+      throw new ValidationFailed({ [name]: `"${name}" is not a link field on ${config.key}` });
+    }
+    where.push(`data->>'${name}' = $${i}`);
+    values.push(id);
+    i += 1;
+  }
+  if (q.kpi !== undefined) {
+    const card = config.kpis?.[q.kpi];
+    if (!card || !Number.isInteger(q.kpi)) throw new ValidationFailed({ kpi: 'No such card on this list' });
+    const param = (v: unknown) => {
+      values.push(v);
+      return `$${values.length}`;
+    };
+    // A rate card (won of all) opens the won records.
+    where.push(...kpiScope(config, card.measure === 'rate' ? { ...card, stage: 'won' } : card, param));
+    where.push(...kpiWindow(config, card, param));
+    i = values.length + 1;
   }
   let dateExpr: string | null = null;
   if (q.dateField) {
@@ -269,20 +443,30 @@ export async function create(
   config: EntityConfig,
   actor: Actor & { name?: string },
   input: Record<string, unknown>,
+  options: WriteOptions = {},
 ): Promise<RecordRow> {
-  assertCan(config, 'create', actor);
-  assertWritableFields(config, actor, input);
+  if (!options.system) {
+    assertCan(config, 'create', actor);
+    assertWritableFields(config, actor, input);
+  }
 
   // Order matters: drop server-owned fields, then default the creator's scope
   // (so they can see what they create), then config defaults (so a required
   // field like `status: new` is satisfied), then normalize.
-  const payload = normalize(
+  const payload = applyCalculated(
     config,
-    applyDefaults(config, applyCreatorScope(config, actor, dropCalculated(config, input))),
+    await applyAutoNumbers(
+      config,
+      normalize(
+        config,
+        applyDefaults(config, applyCreatorScope(config, actor, dropCalculated(config, input))),
+      ),
+    ),
   );
 
   const errors = validate(config, payload);
   if (Object.keys(errors).length > 0) throw new ValidationFailed(errors);
+  await checkLookups(config, actor, payload, Boolean(options.system));
 
   const status =
     String(payload[config.pipeline.field] ?? '') || config.pipeline.stages[0].value;
@@ -312,8 +496,145 @@ export async function create(
   );
 
   const row = result.rows[0];
-  await audit(actor, 'create', config.key, row.id, `Created ${config.label} "${row.full_name}"`);
+  await queueForHq(config.key, row.id);
+  await audit(
+    actor,
+    'create',
+    config.key,
+    row.id,
+    `${options.system ? 'Automatically created' : 'Created'} ${config.label} "${row.full_name}"`,
+  );
+  // A record created straight into a hooked stage (e.g. imported as Closed Won)
+  // gets its follow-on record too.
+  await runStageHook(config, actor, row);
   return stripHidden(config, actor, row);
+}
+
+/**
+ * Resolve a FieldMap against a source record. `@self` is the source id; other
+ * `@alias` values come from `created` (records made earlier in the same convert).
+ */
+function businessDate(offsetDays = 0): string {
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: process.env.APP_TIMEZONE || 'Asia/Kolkata' });
+  const d = new Date(`${today}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + offsetDays);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Fill calculated fields from the record's own values, in config order, so a
+ * total can use a GST amount computed just above it. A formula that fails
+ * leaves its field empty rather than blocking the save.
+ */
+export function applyCalculated(config: EntityConfig, record: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...record };
+  for (const field of config.fields) {
+    if (!field.calculated || !field.formula) continue;
+    try {
+      const value = compileFormula(field.formula)(out);
+      if (value === null || value === '') delete out[field.name];
+      else out[field.name] = typeof value === 'number' ? Math.round(value * 100) / 100 : value;
+    } catch {
+      delete out[field.name];
+    }
+  }
+  return out;
+}
+
+/** Next number for an autoNumber field: PREFIX + year + '-' + 4 digits, per year. */
+async function nextNumber(config: EntityConfig, name: string, prefix: string): Promise<string> {
+  const stem = `${prefix}${businessDate().slice(0, 4)}-`;
+  const column = PROMOTED_COLUMNS.has(name) ? `"${name}"` : `data->>'${name}'`;
+  // Deleted records count too, so a number is never handed out twice.
+  const result = await query<{ n: string | null }>(
+    `SELECT max(substring(${column} FROM $3)::int)::text AS n FROM records
+     WHERE entity_key = $1 AND ${column} LIKE $2`,
+    // The prefix is letters, digits, / _ or - (checked at boot): nothing special in a regex.
+    [config.key, `${stem}%`, `^${stem}([0-9]+)$`],
+  );
+  return `${stem}${String(Number(result.rows[0]?.n ?? 0) + 1).padStart(4, '0')}`;
+}
+
+async function applyAutoNumbers(config: EntityConfig, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const out = { ...payload };
+  for (const field of config.fields) {
+    if (!field.autoNumber || !/^[a-z_][a-z0-9_]*$/.test(field.name)) continue;
+    const v = out[field.name];
+    if (v === undefined || v === null || v === '') {
+      out[field.name] = await nextNumber(config, field.name, field.autoNumber.prefix);
+    }
+  }
+  return out;
+}
+
+export function applyFieldMap(
+  map: FieldMap,
+  source: Record<string, unknown>,
+  sourceId: string,
+  created: Record<string, string> = {},
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [to, from] of Object.entries(map)) {
+    let value: unknown;
+    if (from === '=true') value = true;
+    else if (from === '=false') value = false;
+    else if (from.startsWith('=')) value = from.slice(1);
+    else if (from === '@self') value = sourceId;
+    // The business's calendar day, not UTC's: before 5:30 am IST, UTC is still yesterday.
+    // `@today+15`: fifteen days on, e.g. an invoice's due date.
+    else if (/^@today([+-]\d{1,3})?$/.test(from)) value = businessDate(Number(from.slice(6) || 0));
+    else if (from.startsWith('@')) value = created[from.slice(1)];
+    // `company|full_name`: the first of these fields that has a value.
+    else value = from.split('|').map((f) => source[f]).find((v) => v !== undefined && v !== null && v !== '');
+    if (value !== undefined && value !== null && value !== '') out[to] = value;
+  }
+  return out;
+}
+
+/**
+ * onStage: when a record reaches a configured stage, create the follow-on
+ * record (an opportunity reaching Closed Won creates its order). Runs once per
+ * source record: if a target already links back via linkField, nothing happens,
+ * so moving a deal out of Closed Won and back cannot create a second order.
+ */
+async function runStageHook(
+  config: EntityConfig,
+  actor: Actor & { name?: string },
+  row: RecordRow,
+): Promise<void> {
+  const hook = config.onStage?.[row.status ?? ''];
+  if (!hook) return;
+  const target = getEntity(hook.create.entity);
+  if (!target) return;
+
+  const linkField = hook.create.linkField;
+  if (!/^[a-z_][a-z0-9_]*$/.test(linkField)) return;
+  const existing = await query(
+    `SELECT 1 FROM records WHERE entity_key = $1 AND deleted_at IS NULL AND data->>'${linkField}' = $2 LIMIT 1`,
+    [target.key, row.id],
+  );
+  if ((existing.rowCount ?? 0) > 0) return;
+
+  const payload = applyFieldMap(hook.create.map, flatten(row), row.id);
+  try {
+    await create(target, actor, payload, { system: true });
+  } catch (err) {
+    // The stage change is already saved; failing the request now would tell the
+    // user their edit was lost when it was not. Record why in the history so it
+    // is visible on the record, and let the user create the order by hand.
+    const detail =
+      err instanceof ValidationFailed
+        ? Object.values(err.fields).join('; ')
+        : 'unexpected error';
+    if (!(err instanceof ValidationFailed)) console.error(err);
+    await audit(
+      actor,
+      'hook_failed',
+      config.key,
+      row.id,
+      `Could not create ${target.label} automatically: ${detail}`,
+    );
+  }
 }
 
 export async function update(
@@ -337,10 +658,32 @@ export async function update(
   const current = Object.fromEntries(
     Object.entries(flatten(existing)).filter(([key]) => !PROMOTED_COLUMNS.has(key) || declared.has(key)),
   );
-  const merged = { ...current, ...patch };
+  const merged = applyCalculated(config, { ...current, ...patch });
 
-  const errors = validate(config, merged);
+  // Only fields this edit changes are held to the current rules. A record saved
+  // before a field became required, or before a dropdown option was retired,
+  // must still be editable: otherwise fixing a phone number on an old account
+  // means first filling in every field added since (the UX review, item 9).
+  const allErrors = validate(config, merged);
+  const differs = (name: string) =>
+    name in patch && JSON.stringify(patch[name] ?? '') !== JSON.stringify(current[name] ?? '');
+  // A linked dropdown counts as changed when the field it depends on changes:
+  // switching Product → Service must not leave "Billing CRM" standing unchecked.
+  const changed = (name: string) => {
+    if (differs(name)) return true;
+    const field = config.fields.find((f) => f.name === name);
+    const parent = field?.optionsBy?.field;
+    if (parent !== undefined && differs(parent)) return true;
+    // A conditional requirement counts when its trigger changes: moving an
+    // enquiry to Lost must ask for the reason even though the reason was not edited.
+    const trigger = field?.requiredWhen?.field;
+    return trigger !== undefined && differs(trigger);
+  };
+  const errors = Object.fromEntries(Object.entries(allErrors).filter(([name]) => changed(name)));
   if (Object.keys(errors).length > 0) throw new ValidationFailed(errors);
+  // Only lookups this edit touches are re-checked: an old link the user can no
+  // longer see must not block saving an unrelated field.
+  await checkLookups(config, actor, patch, false);
 
   const nextStatus = String(merged[config.pipeline.field] ?? existing.status ?? '');
   const stageChanged = nextStatus !== existing.status;
@@ -374,6 +717,7 @@ export async function update(
 
   const row = result.rows[0];
   if (!row) throw new NotFound();
+  await queueForHq(config.key, id);
 
   await audit(
     actor,
@@ -384,6 +728,8 @@ export async function update(
       ? `Moved "${row.full_name}" from ${existing.status} to ${nextStatus}`
       : `Updated ${config.label} "${row.full_name}"`,
   );
+
+  if (stageChanged) await runStageHook(config, actor, row);
 
   return stripHidden(config, actor, row);
 }
@@ -402,6 +748,7 @@ export async function remove(
      WHERE entity_key = $1 AND id = $2`,
     [config.key, id, actor.id],
   );
+  await queueForHq(config.key, id);
 
   await audit(actor, 'delete', config.key, id, `Deleted ${config.label} "${existing.full_name}"`);
 }
@@ -422,6 +769,387 @@ function scopedWhere(config: EntityConfig, actor: Actor): { text: string; values
     values.push(...scope.values);
   }
   return { text: clauses.join(' AND '), values };
+}
+
+function stageGroups(config: EntityConfig) {
+  const stages = config.pipeline.stages;
+  return {
+    terminal: stages.filter((s) => s.terminal).map((s) => s.value),
+    won: stages.filter((s) => s.terminal && s.color === 'green').map((s) => s.value),
+    lost: stages.filter((s) => s.terminal && s.color === 'red').map((s) => s.value),
+  };
+}
+
+export interface KpiValue {
+  label: string;
+  value: number;
+  format: 'number' | 'currency' | 'percent';
+  hint?: string;
+  icon?: string;
+  tone?: string;
+  /** Six weekly values, oldest first, the last ending today. */
+  spark?: number[];
+  /** Position in the entity's `kpis`: open its records with `?kpi=<index>`. */
+  index?: number;
+}
+
+const kpiTz = () => (process.env.APP_TIMEZONE || 'Asia/Kolkata').replace(/[^A-Za-z_/+-]/g, '');
+
+/** SQL for a card's date: created_at (in the business timezone) or a date field. */
+function kpiDateOf(config: EntityConfig, field?: string): string {
+  return !field || field === 'created_at'
+    ? `(created_at AT TIME ZONE '${kpiTz()}')::date`
+    : `NULLIF(${dateExpression(config, field)}::text, '')::date`;
+}
+
+type Param = (v: unknown) => string;
+
+/** A card's stage / status rules (everything except its time window). */
+function kpiScope(config: EntityConfig, kpi: KpiConfig, param: Param): string[] {
+  const groups = stageGroups(config);
+  const out: string[] = [];
+  if (kpi.stage === 'open') out.push(`(status IS NULL OR status <> ALL(${param(groups.terminal)}))`);
+  if (kpi.stage === 'won') out.push(`status = ANY(${param(groups.won)})`);
+  if (kpi.stage === 'lost') out.push(`status = ANY(${param(groups.lost)})`);
+  if (kpi.status?.length) out.push(`status = ANY(${param(kpi.status)})`);
+  return out;
+}
+
+/** A card's time rules: its period, follow-up due, overdue. */
+function kpiWindow(config: EntityConfig, kpi: KpiConfig, param: Param): string[] {
+  const groups = stageGroups(config);
+  const today = businessDate();
+  const [y, m] = today.split('-').map(Number);
+  const starts: Record<string, string> = {
+    today,
+    last_7_days: businessDate(-6),
+    this_month: `${today.slice(0, 7)}-01`,
+    // Indian financial year: April to March.
+    this_fy: `${m >= 4 ? y : y - 1}-04-01`,
+  };
+  const open = () => `(status IS NULL OR status <> ALL(${param(groups.terminal)}))`;
+  const out: string[] = [];
+  if (kpi.period) {
+    out.push(`${kpiDateOf(config, kpi.periodField)} BETWEEN ${param(starts[kpi.period])}::date AND ${param(today)}::date`);
+  }
+  if (kpi.followUpDue) out.push(`next_follow_up <= ${param(today)}::date`, open());
+  if (kpi.overdue) out.push(`${kpiDateOf(config, kpi.overdue)} < ${param(today)}::date`, open());
+  return out;
+}
+
+/** The stat cards configured on an entity (`kpis`), in the user's row scope. */
+export async function kpis(
+  config: EntityConfig,
+  actor: Actor,
+  cards: KpiConfig[] = config.kpis ?? [],
+): Promise<KpiValue[]> {
+  assertCan(config, 'read', actor);
+  const groups = stageGroups(config);
+  const dateOf = (field?: string) => kpiDateOf(config, field);
+  const numberOf = (field: string) =>
+    `CASE WHEN data->>'${field}' ~ '^-?[0-9]+(\.[0-9]+)?$' THEN (data->>'${field}')::numeric END`;
+
+  const out: KpiValue[] = [];
+  for (const kpi of cards) {
+    const base = scopedWhere(config, actor);
+    const clauses = [base.text];
+    const values = [...base.values];
+    const param = (v: unknown) => {
+      values.push(v);
+      return `$${values.length}`;
+    };
+    clauses.push(...kpiScope(config, kpi, param));
+    // The spark (six weekly windows) uses every filter except the time window.
+    const sparkClauses = [...clauses];
+    const sparkValues = [...values];
+    clauses.push(...kpiWindow(config, kpi, param));
+    const measure =
+      kpi.measure === 'sum' && kpi.field && /^[a-z_][a-z0-9_]*$/.test(kpi.field)
+        ? `COALESCE(sum(${numberOf(kpi.field)}), 0)`
+        : kpi.measure === 'rate'
+          ? `COALESCE(round(100.0 * count(*) FILTER (WHERE status = ANY(${param(groups.won)})) / NULLIF(count(*), 0)), 0)`
+          : 'count(*)';
+    const result = await query<{ v: string }>(
+      `SELECT (${measure})::text AS v FROM records WHERE ${clauses.join(' AND ')}`,
+      values,
+    );
+    let spark: number[] | undefined;
+    if (kpi.spark && kpi.measure !== 'rate') {
+      const date = dateOf(kpi.periodField);
+      const inner = kpi.measure === 'sum' && kpi.field ? `sum(${numberOf(kpi.field)})` : 'count(*)';
+      // Its own parameter list: the period's parameters are not in this query,
+      // and Postgres refuses parameters it cannot type.
+      const sp = (v: unknown) => {
+        sparkValues.push(v);
+        return `$${sparkValues.length}`;
+      };
+      const windows = [5, 4, 3, 2, 1, 0].map(
+        (w) =>
+          `COALESCE(${inner} FILTER (WHERE ${date} BETWEEN ${sp(businessDate(-7 * w - 6))}::date AND ${sp(businessDate(-7 * w))}::date), 0)::text`,
+      );
+      const r = await query<Record<string, string>>(
+        `SELECT ${windows.map((w, i) => `${w} AS w${i}`).join(', ')} FROM records WHERE ${sparkClauses.join(' AND ')}`,
+        sparkValues,
+      );
+      spark = windows.map((_, i) => Number(r.rows[0]?.[`w${i}`] ?? 0));
+    }
+    out.push({
+      label: kpi.label,
+      value: Number(result.rows[0]?.v ?? 0),
+      format: kpi.measure === 'rate' ? 'percent' : kpi.measure === 'sum' ? 'currency' : 'number',
+      hint: kpi.hint,
+      icon: kpi.icon,
+      tone: kpi.tone,
+      ...(spark ? { spark } : {}),
+      ...((config.kpis ?? []).includes(kpi) ? { index: (config.kpis ?? []).indexOf(kpi) } : {}),
+    })
+  }
+  return out;
+}
+
+const numericOf = (field: string) =>
+  `CASE WHEN data->>'${field}' ~ '^-?[0-9]+(\.[0-9]+)?$' THEN (data->>'${field}')::numeric END`;
+
+export interface MonthValue {
+  /** yyyy-mm */
+  month: string;
+  value: number;
+  count: number;
+}
+
+/**
+ * Sum of a money field per calendar month for the last `months` months,
+ * including the current one; empty months are 0, so the chart has no gaps.
+ */
+export async function monthlyTotals(
+  config: EntityConfig,
+  actor: Actor,
+  opts: { field: string; dateField: string; status?: string[]; months: number },
+): Promise<MonthValue[]> {
+  assertCan(config, 'read', actor);
+  const date = dateExpression(config, opts.dateField);
+  if (!date || !/^[a-z_][a-z0-9_]*$/.test(opts.field)) throw new ValidationFailed({ chart: 'Bad chart fields' });
+  const today = businessDate();
+  const [y, m] = today.split('-').map(Number);
+  const keys: string[] = [];
+  for (let i = opts.months - 1; i >= 0; i -= 1) {
+    const d = new Date(Date.UTC(y, m - 1 - i, 1));
+    keys.push(d.toISOString().slice(0, 7));
+  }
+  const base = scopedWhere(config, actor);
+  const values = [...base.values, `${keys[0]}-01`, today];
+  const clauses = [
+    base.text,
+    `NULLIF(${date}::text, '')::date BETWEEN $${values.length - 1}::date AND $${values.length}::date`,
+  ];
+  if (opts.status?.length) {
+    values.push(opts.status);
+    clauses.push(`status = ANY($${values.length})`);
+  }
+  const result = await query<{ month: string; value: string; count: string }>(
+    `SELECT to_char(NULLIF(${date}::text, '')::date, 'YYYY-MM') AS month,
+            COALESCE(sum(${numericOf(opts.field)}), 0)::text AS value, count(*)::text AS count
+     FROM records WHERE ${clauses.join(' AND ')} GROUP BY 1`,
+    values,
+  );
+  const byMonth = new Map(result.rows.map((r) => [r.month, r]));
+  return keys.map((month) => ({
+    month,
+    value: Number(byMonth.get(month)?.value ?? 0),
+    count: Number(byMonth.get(month)?.count ?? 0),
+  }));
+}
+
+/** Month names for chart labels: three letters always (en-IN writes "Sept"). */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export interface SeriesPoint {
+  /** Stage value, yyyy-mm, "past" (already past the date), a dropdown option or a record id. */
+  key: string;
+  label: string;
+  value: number;
+  /** compare charts: the second field (e.g. collected). */
+  value2?: number;
+  count: number;
+}
+
+/**
+ * The numbers for a `stageValue` or `upcoming` list chart (see ChartConfig),
+ * in the caller's row scope. Empty stages and months come back as 0.
+ */
+export async function chartSeries(config: EntityConfig, actor: Actor, chart: ChartConfig): Promise<SeriesPoint[]> {
+  assertCan(config, 'read', actor);
+  if (!/^[a-z_][a-z0-9_]*$/.test(chart.field)) throw new ValidationFailed({ chart: 'Bad chart field' });
+  const groups = stageGroups(config);
+  const base = scopedWhere(config, actor);
+  // Open records, or the stages the chart names (invoices: sent and part paid).
+  const values = [...base.values, chart.status?.length ? chart.status : groups.terminal];
+  const clauses = [
+    base.text,
+    chart.status?.length ? `status = ANY($${values.length})` : `(status IS NULL OR status <> ALL($${values.length}))`,
+  ];
+  const sum = `COALESCE(sum(${numericOf(chart.field)}), 0)::text`;
+
+  if (chart.kind === 'stageValue') {
+    const result = await query<{ status: string; value: string; count: string }>(
+      `SELECT status, ${sum} AS value, count(*)::text AS count
+       FROM records WHERE ${clauses.join(' AND ')} GROUP BY status`,
+      values,
+    );
+    const by = new Map(result.rows.map((r) => [r.status, r]));
+    return config.pipeline.stages
+      .filter((s) => !s.terminal)
+      .map((s) => ({
+        key: s.value,
+        label: s.label,
+        value: Number(by.get(s.value)?.value ?? 0),
+        count: Number(by.get(s.value)?.count ?? 0),
+      }));
+  }
+
+  if (chart.kind === 'upcoming') {
+    const date = chart.dateField ? dateExpression(config, chart.dateField) : null;
+    if (!date) throw new ValidationFailed({ chart: 'Bad chart date field' });
+    const today = businessDate();
+    const [y, m] = today.split('-').map(Number);
+    const keys: string[] = [];
+    for (let i = 0; i < (chart.months ?? 6); i += 1) {
+      keys.push(new Date(Date.UTC(y, m - 1 + i, 1)).toISOString().slice(0, 7));
+    }
+    values.push(today);
+    const d = `NULLIF(${date}::text, '')::date`;
+    const result = await query<{ bucket: string; value: string; count: string }>(
+      `SELECT CASE WHEN ${d} < $${values.length}::date THEN 'past' ELSE to_char(${d}, 'YYYY-MM') END AS bucket,
+              ${sum} AS value, count(*)::text AS count
+       FROM records WHERE ${clauses.join(' AND ')} AND ${d} IS NOT NULL GROUP BY 1`,
+      values,
+    );
+    const by = new Map(result.rows.map((r) => [r.bucket, r]));
+    const point = (key: string, label: string) => ({
+      key,
+      label,
+      value: Number(by.get(key)?.value ?? 0),
+      count: Number(by.get(key)?.count ?? 0),
+    });
+    const monthLabel = (k: string) =>
+      `${MONTHS[Number(k.slice(5, 7)) - 1]} ${k.slice(2, 4)}`;
+    return [point('past', 'Date passed'), ...keys.map((k) => point(k, monthLabel(k)))];
+  }
+
+  if (chart.kind === 'compare') {
+    if (!chart.compareField || !/^[a-z_][a-z0-9_]*$/.test(chart.compareField)) {
+      throw new ValidationFailed({ chart: 'Bad chart field' });
+    }
+    const date = chart.dateField ? dateExpression(config, chart.dateField) : null;
+    if (!date) throw new ValidationFailed({ chart: 'Bad chart date field' });
+    const today = businessDate();
+    const [y, m] = today.split('-').map(Number);
+    const keys: string[] = [];
+    for (let k = (chart.months ?? 6) - 1; k >= 0; k -= 1) {
+      keys.push(new Date(Date.UTC(y, m - 1 - k, 1)).toISOString().slice(0, 7));
+    }
+    values.push(`${keys[0]}-01`, today);
+    const d = `NULLIF(${date}::text, '')::date`;
+    const result = await query<{ month: string; value: string; value2: string; count: string }>(
+      `SELECT to_char(${d}, 'YYYY-MM') AS month, ${sum} AS value,
+              COALESCE(sum(${numericOf(chart.compareField)}), 0)::text AS value2, count(*)::text AS count
+       FROM records WHERE ${clauses.join(' AND ')}
+         AND ${d} BETWEEN $${values.length - 1}::date AND $${values.length}::date
+       GROUP BY 1`,
+      values,
+    );
+    const by = new Map(result.rows.map((r) => [r.month, r]));
+    return keys.map((k) => ({
+      key: k,
+      label: `${MONTHS[Number(k.slice(5, 7)) - 1]} ${k.slice(2, 4)}`,
+      value: Number(by.get(k)?.value ?? 0),
+      value2: Number(by.get(k)?.value2 ?? 0),
+      count: Number(by.get(k)?.count ?? 0),
+    }));
+  }
+
+  if (chart.kind === 'monthly') {
+    const months = await monthlyTotals(config, actor, {
+      field: chart.field,
+      dateField: chart.dateField ?? '',
+      status: chart.status?.length
+        ? chart.status
+        : config.pipeline.stages.filter((s) => !s.terminal).map((s) => s.value),
+      months: chart.months ?? 12,
+    });
+    const monthLabel = (k: string) =>
+      `${MONTHS[Number(k.slice(5, 7)) - 1]} ${k.slice(2, 4)}`;
+    return months.map((m) => ({ key: m.month, label: monthLabel(m.month), value: m.value, count: m.count }));
+  }
+
+  if (chart.kind === 'valueBy') {
+    const by = config.fields.find((f) => f.name === chart.groupBy);
+    if (!by) throw new ValidationFailed({ chart: 'Bad chart group' });
+    const expr = by.type === 'lookup' ? `data->>'${by.name}'` : selectExpression(config, by.name);
+    values.push(chart.limit ?? 10);
+    const result = await query<{ key: string; value: string; count: string }>(
+      `SELECT ${expr} AS key, ${sum} AS value, count(*)::text AS count
+       FROM records WHERE ${clauses.join(' AND ')} AND COALESCE(${expr}, '') <> ''
+       GROUP BY 1 ORDER BY sum(${numericOf(chart.field)}) DESC NULLS LAST, count(*) DESC, 1
+       LIMIT $${values.length}`,
+      values,
+    );
+    const points = result.rows.map((r) => ({ key: r.key, label: r.key, value: Number(r.value), count: Number(r.count) }));
+    if (by.type === 'lookup') {
+      // Names of the linked records, only where this user may see them.
+      const linked = await withLinks(
+        config,
+        actor,
+        points.map((p) => ({ data: { [by.name]: p.key } }) as unknown as RecordRow),
+      );
+      linked.forEach((row, i) => {
+        points[i].label = row.links[by.name]?.name ?? 'Not visible to you';
+      });
+    }
+    return points;
+  }
+
+  throw new ValidationFailed({ chart: 'Not a series chart' });
+}
+
+export interface AgeBucket {
+  label: string;
+  amount: number;
+  count: number;
+}
+
+/** Money still owed, by how far past its due date: not yet due, 1-30, 31-60, 61-90, 90+ days. */
+export async function ageing(
+  config: EntityConfig,
+  actor: Actor,
+  opts: { amountField: string; dueField: string; status?: string[] },
+): Promise<AgeBucket[]> {
+  assertCan(config, 'read', actor);
+  const due = dateExpression(config, opts.dueField);
+  if (!due || !/^[a-z_][a-z0-9_]*$/.test(opts.amountField)) throw new ValidationFailed({ chart: 'Bad chart fields' });
+  const base = scopedWhere(config, actor);
+  const values = [...base.values, businessDate()];
+  const late = `($${values.length}::date - NULLIF(${due}::text, '')::date)`;
+  const clauses = [base.text, `${numericOf(opts.amountField)} > 0`];
+  if (opts.status?.length) {
+    values.push(opts.status);
+    clauses.push(`status = ANY($${values.length})`);
+  }
+  const result = await query<{ bucket: string; amount: string; count: string }>(
+    `SELECT CASE WHEN ${late} IS NULL OR ${late} <= 0 THEN 0
+                 WHEN ${late} <= 30 THEN 1 WHEN ${late} <= 60 THEN 2
+                 WHEN ${late} <= 90 THEN 3 ELSE 4 END::text AS bucket,
+            sum(${numericOf(opts.amountField)})::text AS amount, count(*)::text AS count
+     FROM records WHERE ${clauses.join(' AND ')} GROUP BY 1`,
+    values,
+  );
+  const labels = ['Not yet due', '1–30 days late', '31–60 days late', '61–90 days late', '90+ days late'];
+  const byBucket = new Map(result.rows.map((r) => [Number(r.bucket), r]));
+  return labels.map((label, i) => ({
+    label,
+    amount: Number(byBucket.get(i)?.amount ?? 0),
+    count: Number(byBucket.get(i)?.count ?? 0),
+  }));
 }
 
 export interface StageCount {
@@ -505,6 +1233,72 @@ export interface DashboardSummary {
  * convention the Reports page uses. A terminal stage of any other colour counts
  * as closed (not open) but is neither.
  */
+export interface BreakdownRow {
+  value: string;
+  total: number;
+  open: number;
+  won: number;
+  lost: number;
+}
+
+/**
+ * Counts per option of one filterable dropdown (e.g. per product), split into
+ * open / won / lost, in the caller's row scope. Feeds the share and
+ * conversion charts. Records with no value come back as value "".
+ */
+export async function breakdown(
+  config: EntityConfig,
+  actor: Actor,
+  field: string,
+  q: { fields?: Record<string, string>; from?: string; to?: string } = {},
+): Promise<BreakdownRow[]> {
+  assertCan(config, 'read', actor);
+  const expr = selectExpression(config, field);
+  const where = scopedWhere(config, actor);
+  const clauses = [where.text];
+  const values = [...where.values];
+
+  for (const [name, value] of Object.entries(q.fields ?? {})) {
+    values.push(value);
+    clauses.push(`${selectExpression(config, name)} = $${values.length}`);
+  }
+  if (q.from) {
+    if (!ISO_DATE.test(q.from)) throw new ValidationFailed({ from: 'Use a date like 2026-11-30' });
+    values.push(q.from);
+    clauses.push(`created_at >= $${values.length}::date`);
+  }
+  if (q.to) {
+    if (!ISO_DATE.test(q.to)) throw new ValidationFailed({ to: 'Use a date like 2026-11-30' });
+    values.push(q.to);
+    // Inclusive for the user: everything created before the next day.
+    clauses.push(`created_at < ($${values.length}::date + 1)`);
+  }
+
+  const stages = config.pipeline.stages;
+  const terminal = stages.filter((s) => s.terminal).map((s) => s.value);
+  const won = stages.filter((s) => s.terminal && s.color === 'green').map((s) => s.value);
+  const lost = stages.filter((s) => s.terminal && s.color === 'red').map((s) => s.value);
+  const n = values.length;
+
+  const result = await query<{ value: string; total: string; open: string; won: string; lost: string }>(
+    `SELECT COALESCE(${expr}, '') AS value,
+       count(*)::text AS total,
+       count(*) FILTER (WHERE status IS NULL OR status <> ALL($${n + 1}))::text AS open,
+       count(*) FILTER (WHERE status = ANY($${n + 2}))::text AS won,
+       count(*) FILTER (WHERE status = ANY($${n + 3}))::text AS lost
+     FROM records WHERE ${clauses.join(' AND ')}
+     GROUP BY 1 ORDER BY count(*) DESC, 1`,
+    [...values, terminal, won, lost],
+  );
+  return result.rows.map((r) => ({
+    value: r.value,
+    total: Number(r.total),
+    open: Number(r.open),
+    won: Number(r.won),
+    lost: Number(r.lost),
+  }));
+}
+
 export async function dashboardSummary(
   config: EntityConfig,
   actor: Actor,
@@ -613,19 +1407,32 @@ export async function followUps(
  * whether a person is already in the CRM (no enumeration), and a double-click
  * on Submit does not create two leads.
  */
+const PAID_MEDIUM = /^(cpc|ppc|paid|paid[_-]?social|paidsocial|display|ads?)$/i;
+
+/** A submission that came from an ad: an ad click id was seen, or the campaign medium is paid. */
+export function cameFromAd(payload: Record<string, unknown>): boolean {
+  if (typeof payload.ad_click === 'string' && payload.ad_click.trim()) return true;
+  return typeof payload.utm_medium === 'string' && PAID_MEDIUM.test(payload.utm_medium.trim());
+}
+
 export async function createFromPublic(
   config: EntityConfig,
   input: Record<string, unknown>,
   via = 'public form',
+  opts: { api?: boolean } = {},
 ): Promise<{ id: string } | null> {
   const form = config.publicForm;
   if (!form?.enabled) throw new NotFound('No public form for this entity');
+  // An API-only form has no hosted page: nothing reaches it but a website key.
+  if (form.hosted === false && !opts.api) throw new NotFound('No public form for this entity');
 
-  const writable = new Set(form.writableFields);
+  // A website API key may also send the form's apiFields (campaign tags, etc.).
+  const accepted = [...form.writableFields, ...(opts.api ? form.apiFields ?? [] : [])];
+  const writable = new Set(accepted);
   const rejected = Object.keys(input).filter((k) => !writable.has(k));
   if (rejected.length > 0) throw new RejectedFields(rejected);
 
-  const errors = validate(config, input, { onlyFields: form.writableFields });
+  const errors = validate(config, input, { onlyFields: accepted });
   if (Object.keys(errors).length > 0) throw new ValidationFailed(errors);
 
   const status = form.onSubmit.setStatus ?? config.pipeline.stages[0].value;
@@ -644,10 +1451,14 @@ export async function createFromPublic(
 
   const routed = form.onSubmit.route ? await routeLead(config.key) : null;
 
-  const source = form.onSubmit.setSource ?? 'web_form';
+  const source =
+    form.onSubmit.paidSource && cameFromAd(payload)
+      ? form.onSubmit.paidSource
+      : form.onSubmit.setSource ?? 'web_form';
   const { promoted, data } = split({
     ...payload,
     ...(form.onSubmit.setFields ?? {}),
+    ...(config.fields.some((f) => f.name === 'source') ? { source } : {}),
     [config.pipeline.field]: status,
   });
 

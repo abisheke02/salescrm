@@ -107,3 +107,10 @@ permissions:
     # An agent may attribute a lead to a campaign without seeing the ad budget.
     agent:
       budget: hidden
+
+# Stat cards at the top of the list and on the dashboard.
+kpis:
+  - { label: Active, icon: megaphone, tone: green, status: [active] }
+  - { label: Planned, icon: calendar, tone: blue, status: [planned] }
+  - { label: Budget this FY, icon: wallet, tone: violet, measure: sum, field: budget, period: this_fy, periodField: start_date }
+  - { label: Completed, icon: badge-check, tone: slate, status: [completed] }

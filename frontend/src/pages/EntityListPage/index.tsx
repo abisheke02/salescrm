@@ -12,10 +12,14 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { DynamicForm } from '../../components/DynamicForm';
+import { Icon } from '../../components/Icon';
+import { KpiCards } from '../../components/KpiCards';
+import { ListCharts } from '../../components/ListCharts';
 import { Filters, KanbanView, ListView } from '../../components/views';
 import { CalendarView, monthRange } from '../../components/views/CalendarView';
+import { ColumnPicker, useColumns } from '../../components/views/ColumnPicker';
 import { ImportDialog } from '../../features/importExport';
 import { downloadFile } from '../../features/importExport/csv';
 import { useToast } from '../../components/Toast';
@@ -23,6 +27,8 @@ import { api, errorMessage, isApiError, session } from '../../services/api';
 import type {
   CrmRecord,
   EntityConfig,
+  FieldConfig,
+  LinkRef,
   ListQuery,
   RecordPayload,
   User,
@@ -44,6 +50,12 @@ export default function EntityListPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [creating, setCreating] = useState(false);
+  // Values a "+ Add" link from another record pre-fills, e.g. the account on a new contact.
+  const [prefill, setPrefill] = useState<{ values: RecordPayload; links: Record<string, LinkRef> }>({
+    values: {},
+    links: {},
+  });
+  const [searchParams, setSearchParams] = useSearchParams();
   const [saving, setSaving] = useState(false);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
@@ -52,13 +64,48 @@ export default function EntityListPage() {
 
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  // A drop onto a stage that needs more (a follow-up date, a lost reason) asks
+  // for just those fields instead of failing with "Validation failed".
+  const [pendingMove, setPendingMove] = useState<{
+    record: CrmRecord;
+    stage: string;
+    fields: FieldConfig[];
+  } | null>(null);
+
+  // "Next step": the oldest record still in the first stage, for lists whose
+  // first stage means "not contacted yet" (entities with notes.autoStatus).
+  const [nextStep, setNextStep] = useState<{ count: number; first: CrmRecord } | null>(null);
+  useEffect(() => {
+    setNextStep(null);
+    if (!config?.notes?.autoStatus) return;
+    const first = config.pipeline.stages[0]?.value;
+    api
+      .list(config.key, { status: first, sortField: 'created_at', sortDirection: 'asc', pageSize: 1 })
+      .then((page) => setNextStep(page.total > 0 ? { count: page.total, first: page.rows[0] } : null))
+      .catch(() => setNextStep(null));
+  }, [config, rows]);
 
   const toast = useToast();
+  const { columns, isCustom, save: saveColumns } = useColumns(config);
   const role = session.getActor().role;
 
-  // Reset per-entity state when the route changes.
+  // Reset per-entity state when the route changes. `?f.offering=Billing CRM`
+  // (a click on a Reports chart) opens the list already filtered; `?kpi=1` (a
+  // click on a dashboard stat card) opens the records that card counts.
   useEffect(() => {
-    setQuery({ page: 1, pageSize: 25 });
+    const fields: Record<string, string> = {};
+    const params = new URLSearchParams(window.location.search);
+    for (const [key, value] of params) {
+      if (key.startsWith('f.') && value) fields[key.slice(2)] = value;
+    }
+    const kpi = /^\d+$/.test(params.get('kpi') ?? '') ? Number(params.get('kpi')) : undefined;
+    setQuery({
+      page: 1,
+      pageSize: 25,
+      ...(Object.keys(fields).length ? { fields } : {}),
+      ...(kpi !== undefined ? { kpi } : {}),
+      ...(!Object.keys(fields).length && kpi === undefined ? { stageGroup: 'open' as const } : {}),
+    });
     setConfig(null);
     setError(null);
     setView('list');
@@ -67,6 +114,28 @@ export default function EntityListPage() {
   useEffect(() => {
     api.listUsers().then(setUsers);
   }, []);
+
+  // ?new=1&link.account=<id>&name.account=<name> opens the create form pre-linked.
+  // Only lookup fields are pre-filled, and the server still checks the link.
+  useEffect(() => {
+    if (!config || searchParams.get('new') !== '1') return;
+    const values: RecordPayload = {};
+    const links: Record<string, LinkRef> = {};
+    for (const field of config.fields) {
+      if (field.type !== 'lookup') continue;
+      const id = searchParams.get(`link.${field.name}`);
+      if (!id) continue;
+      values[field.name] = id;
+      links[field.name] = {
+        id,
+        entity: field.lookupEntity ?? '',
+        name: searchParams.get(`name.${field.name}`) ?? '',
+      };
+    }
+    setPrefill({ values, links });
+    setCreating(true);
+    setSearchParams({}, { replace: true });
+  }, [config, searchParams, setSearchParams]);
 
   const calendar = config?.views?.calendar;
 
@@ -161,15 +230,42 @@ export default function EntityListPage() {
     setDragId(null);
     if (!record || record.status === stage) return;
 
+    const valueOf = (name: string) =>
+      (record as unknown as Record<string, unknown>)[name] ?? record.data?.[name];
+    const needed = config.fields
+      .filter((f) => f.requiredWhen?.field === config.pipeline.field && f.requiredWhen.in.includes(stage))
+      .filter((f) => {
+        const v = valueOf(f.name);
+        return v === undefined || v === null || v === '';
+      });
+    if (needed.length > 0) {
+      setFormErrors({});
+      setPendingMove({ record, stage, fields: needed.map((f) => ({ ...f, required: true })) });
+      return;
+    }
+    await moveTo(record, stage, {});
+  }
+
+  async function moveTo(record: CrmRecord, stage: string, extra: RecordPayload) {
+    if (!config) return;
     try {
-      await api.update(config.key, record.id, { status: stage });
+      setSaving(true);
+      await api.update(config.key, record.id, { ...extra, status: stage });
       toast.success(`${record.full_name} moved`);
+      setPendingMove(null);
       await load();
     } catch (err) {
       // No optimistic-update lies: on failure the card stays where it was and
-      // the error is shown.
-      toast.error(errorMessage(err));
-      setError(errorMessage(err));
+      // the error is shown - by field when the server names the fields.
+      if (isApiError(err) && err.fields) {
+        if (pendingMove) setFormErrors(err.fields);
+        else toast.error(Object.values(err.fields).join(' · '));
+      } else {
+        toast.error(errorMessage(err));
+        setError(errorMessage(err));
+      }
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -193,6 +289,18 @@ export default function EntityListPage() {
   }
 
   const canCreate = config.permissions.create.includes(role);
+  const closed = config.pipeline.stages.filter((st) => st.terminal);
+  const wonLabel = closed.filter((st) => st.color === 'green').map((st) => st.label).join(' / ');
+  const lostLabel = closed.filter((st) => st.color === 'red').map((st) => st.label).join(' / ');
+  const tabs: { label: string; value: ListQuery['stageGroup'] }[] =
+    closed.length === 0
+      ? []
+      : [
+          { label: 'Open', value: 'open' as const },
+          ...(wonLabel ? [{ label: wonLabel, value: 'won' as const }] : []),
+          ...(lostLabel ? [{ label: lostLabel, value: 'lost' as const }] : []),
+          { label: 'All', value: undefined },
+        ];
   const scope = config.permissions.scope?.[role];
 
   return (
@@ -205,7 +313,7 @@ export default function EntityListPage() {
             {scope === 'own' && ' visible to you'}
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="page-actions">
           <div className="seg">
             <button className={view === 'list' ? 'on' : ''} onClick={() => setView('list')}>
               List
@@ -219,6 +327,9 @@ export default function EntityListPage() {
               </button>
             )}
           </div>
+          {view === 'list' && (
+            <ColumnPicker config={config} columns={columns} isCustom={isCustom} onSave={saveColumns} />
+          )}
           <button className="btn" onClick={handleExport} disabled={exporting}>
             {exporting ? 'Exporting…' : 'Export CSV'}
           </button>
@@ -228,7 +339,13 @@ export default function EntityListPage() {
             </button>
           )}
           {canCreate && (
-            <button className="btn btn-primary" onClick={() => setCreating(true)}>
+            <button
+              className="btn btn-primary"
+              onClick={() => {
+                setPrefill({ values: {}, links: {} });
+                setCreating(true);
+              }}
+            >
               New {config.label}
             </button>
           )}
@@ -244,9 +361,90 @@ export default function EntityListPage() {
 
       {error && <div className="banner error">{error}</div>}
 
-      <div className="toolbar">
-        <Filters config={config} users={users} query={query} onChange={patchQuery} />
-      </div>
+      {nextStep && (
+        <div className="next-step">
+          <span className="next-step-icon">
+            <Icon name="arrow-right-sm" size={18} />
+          </span>
+          <div>
+            <strong>Next step:</strong> {nextStep.count} {config.labelPlural.toLowerCase()} still{' '}
+            {config.pipeline.stages[0].label.toLowerCase()}. Start with{' '}
+            <strong>{nextStep.first.full_name}</strong>, added on{' '}
+            {new Date(nextStep.first.created_at).toLocaleDateString('en-IN', {
+              day: '2-digit',
+              month: 'short',
+              year: 'numeric',
+            })}
+            .
+          </div>
+          <Link className="btn btn-primary btn-sm" to={`/${config.key}/${nextStep.first.id}`}>
+            Open it
+          </Link>
+        </div>
+      )}
+
+      <KpiCards
+        entity={config.key}
+        refreshKey={rows}
+        active={query.kpi}
+        // A card filters this list to its records; clicking it again shows all.
+        onPick={(kpi) =>
+          patchQuery(
+            query.kpi === kpi
+              ? { kpi: undefined, stageGroup: 'open', page: 1 }
+              : { kpi, stageGroup: undefined, status: undefined, page: 1 },
+          )
+        }
+      />
+
+      <ListCharts
+        config={config}
+        refreshKey={rows}
+        onPick={(field, value, stageGroup) =>
+          // A bar click narrows the list to that option, across every tab unless
+          // the chart names one (lost reasons: the Lost tab). The channel and the
+          // stage have their own filter controls; other dropdowns use `fields`.
+          patchQuery(
+            field === 'source'
+              ? { source: value, stageGroup, page: 1 }
+              : field === config.pipeline.field
+                ? { status: value, stageGroup: undefined, page: 1 }
+                : { fields: { ...(query.fields ?? {}), [field]: value }, stageGroup, page: 1 },
+          )
+        }
+      />
+
+      {tabs.length > 0 && (
+        <div className="seg list-tabs" role="tablist">
+          {tabs.map((t) => (
+            <button
+              key={t.label}
+              role="tab"
+              aria-selected={query.kpi === undefined && query.stageGroup === t.value}
+              className={query.kpi === undefined && query.stageGroup === t.value ? 'on' : ''}
+              onClick={() => patchQuery({ stageGroup: t.value, status: undefined, kpi: undefined, page: 1 })}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {query.kpi !== undefined && config.kpis?.[query.kpi] && (
+        <div className="kpi-chip">
+          Showing: <strong>{config.kpis[query.kpi].label}</strong>
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-label="Show all records"
+            onClick={() => patchQuery({ kpi: undefined, stageGroup: 'open', page: 1 })}
+          >
+            ✕ Clear
+          </button>
+        </div>
+      )}
+
+      <Filters config={config} users={users} query={query} onChange={patchQuery} />
 
       <div className="card">
         {loading ? (
@@ -268,6 +466,7 @@ export default function EntityListPage() {
             users={users}
             query={query}
             onSort={toggleSort}
+            columns={columns}
           />
         ) : (
           <div className="card-pad">
@@ -297,6 +496,33 @@ export default function EntityListPage() {
         />
       )}
 
+      {pendingMove && (
+        <div className="modal-backdrop" onClick={() => !saving && setPendingMove(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>
+                Move {pendingMove.record.full_name} to{' '}
+                {config.pipeline.stages.find((st) => st.value === pendingMove.stage)?.label ?? pendingMove.stage}
+              </h2>
+              <button className="btn btn-sm" onClick={() => setPendingMove(null)} disabled={saving}>
+                Close
+              </button>
+            </div>
+            <div className="modal-body">
+              <DynamicForm
+                fields={pendingMove.fields}
+                users={users}
+                serverErrors={formErrors}
+                busy={saving}
+                submitLabel="Move"
+                onSubmit={(payload) => moveTo(pendingMove.record, pendingMove.stage, payload)}
+                onCancel={() => setPendingMove(null)}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {creating && (
         <div className="modal-backdrop" onClick={() => !saving && setCreating(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -310,6 +536,8 @@ export default function EntityListPage() {
               <DynamicForm
                 fields={config.fields}
                 users={users}
+                initial={prefill.values}
+                links={prefill.links}
                 serverErrors={formErrors}
                 busy={saving}
                 submitLabel={`Create ${config.label}`}

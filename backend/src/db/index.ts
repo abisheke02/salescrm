@@ -10,6 +10,12 @@
 
 import pg from 'pg';
 
+// A Postgres `date` is a calendar day, not an instant. pg's default turns it into
+// a JS Date at local midnight, and JSON then writes it in UTC: in India
+// 2026-12-10 went out as 2026-12-09T18:30:00Z and showed a day early. Keep dates
+// as the 'YYYY-MM-DD' text they are.
+pg.types.setTypeParser(pg.types.builtins.DATE, (value: string) => value);
+
 let pool: pg.Pool | undefined;
 
 export function getPool(): pg.Pool {

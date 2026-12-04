@@ -91,5 +91,5 @@ The plan's "4 lead types" matches the four `*-lead` files; `campaign` is separat
 
 1. **Commit or stash the 9 uncommitted `crm/` files** so Phase 1 starts clean.
 2. **Reconcile the README.** `crm/README.md` still says "Status: scaffold only. No executable code yet", which is wrong. The master plan already notes this.
-3. **Flask code is an employer application** (handoff: "Flask Pipeline Manager, an employer application. Never commit the parent folder."). Porting its *ideas* (dashboard KPIs, stage probability weighting) is one thing; copying its *code* into a VisionNex product needs the employer's permission. Confirm before Phase 2.
+3. **Flask code is an employer application** (handoff: "the Flask Pipeline Manager, an employer application. Never commit the parent folder."). Porting its *ideas* (dashboard KPIs, stage probability weighting) is one thing; copying its *code* into a VisionNex product needs the employer's permission. Confirm before Phase 2.
 4. **Two GitHub identities:** `crm/` uses `abisheke02`, the Flask repo uses `visionnextech`/`abishekelumalai`. The handoff says not to mix them.

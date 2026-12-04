@@ -6,6 +6,273 @@ Format: `## YYYY-MM-DD` → **Added** / **Changed** / **Fixed** / **Security**.
 
 ---
 
+## 2026-12-04 (Installable app - PWA)
+
+### Added
+- The CRM installs as an app: `public/manifest.webmanifest` (name, colours,
+  opens full-screen at /dashboard), icons in `public/icons/` (192, 512,
+  maskable 512, Apple 180), home-screen tags in `index.html`.
+- `public/sw.js`: keeps the app's own files for a fast start on a poor
+  signal. Never stores `/api/` responses - customer data stays on the server.
+  Registered in the built app only.
+- "Install app" button in the top bar when the browser offers to install.
+- `npm run preview -- --host` serves the built app on the local network, with
+  the same /api proxy, for trying it on a phone.
+- Checked in Chrome: manifest loads with no errors, service worker active,
+  no installability errors.
+
+## 2026-12-04 (Phones, top bar title, compact follow-ups)
+
+### Changed
+- **Phones (under 760px):** the sidebar is a slide-out menu behind a ☰ button
+  (closes on navigation or a tap outside); two stat cards across; charts fit
+  the screen (12-month charts show every other label); list toolbars wrap;
+  filters show Search plus a "Filters (n)" button; follow-ups show one card
+  per lead with a tap-to-call phone. Checked at 390px wide: no sideways scroll
+  on the dashboard, follow-ups, reports and every list.
+- Top bar: the raw path is gone; the dashboard puts its title and greeting
+  there (components/TopbarTitle).
+- Dashboard cards: icon beside the label, the amount on its own line at full
+  card width, so amounts are never cut off.
+- Follow-ups: reschedule controls on one line; rows no longer wrap.
+
+## 2026-12-04 (Website, ads and HQ connected)
+
+### Added
+- **Website leads queue** (`/website-leads`, Website menu): new enquiries from
+  the website, ads and ad lead forms, oldest first; set the owner, mark
+  Contacted with the next follow-up, or Lost with a reason. Careers applications
+  have their own section (admins and managers).
+- **Job Application** entity, API-only (`publicForm.hosted: false`): the
+  website's copy of each careers application.
+- `publicForm.apiFields` (fields accepted only through a website API key, never
+  on the hosted form) and `onSubmit.paidSource` (an ad click or paid
+  `utm_medium` gives the lead the **Ads** channel). Enquiry gained
+  `website_form`, `interest`, `budget`, `utm_*`, `ad_click`, `landing_page`.
+- **Google Ads lead forms**: `POST /api/capture/v1/google-leads` (the key goes
+  in the body, a secret key with signing off). Deduped on Google's lead id.
+- **Meta Instant Forms**: `GET/POST /api/capture/v1/meta`; signature checked
+  over the raw body, the lead fetched from the Graph API, deduped on the
+  leadgen id. Needs `META_APP_SECRET`, `META_VERIFY_TOKEN`, `META_PAGE_TOKEN`,
+  `META_CAPTURE_KEY`.
+- **Deals to HQ** (`HQ_DEALS_URL`, `HQ_API_KEY`): every create, edit and delete
+  of an opportunity, and edits of its account or contact, go through the
+  `hq_outbox` table (migration 005). Sent at once, retried 1 min to 12 h; a
+  refusal stops with HQ's reason.
+- `POST /api/capture/v1/ping`: checks a key, its origin and signature and names
+  its target form; stores and logs nothing. Used by the website's API & Keys test.
+- **Connections** page (Settings, admins): what arrived from the website,
+  Google and Meta in 30 days, the HQ outbox, Retry now, Send all deals again.
+
+### Fixed
+- Website API page listed the API-only fields as "not accepted".
+
+## 2026-12-04 (Invoices charts)
+
+### Added
+- List chart kind **`compare`**: two money fields side by side per month of a
+  date (`field`, `compareField`, `dateField`, `months`), two hues with a legend
+  and the second as a % of the first. Colours checked for colour-blind
+  separation in light and dark.
+- Any series chart but stageValue takes **`status`**: count records in those
+  stages instead of the open ones.
+- Invoices: **Billed vs collected** (last 6 months; sent, part paid and paid;
+  incl. GST) and **Who owes us most** (balance due on sent and part-paid
+  invoices, top 10 accounts, click to open). There is no payment date yet, so
+  "collected" is counted in the month the invoice was raised.
+
+## 2026-12-04 (Dashboard on one screen, cards open their records)
+
+### Changed
+- Dashboard: one **compact row per entity** - name and "Open →" on the left,
+  cards in a fixed six-column grid (icon beside label and number, hint in the
+  tooltip) - so every row fits on one screen at 100% zoom. The charts follow.
+- Stat cards are clickable. On the dashboard a card opens its list with
+  `?kpi=<index>`; on a list page it filters the list in place (click again, or
+  "✕ Clear" on the "Showing:" chip, to go back). Rate cards open the won records.
+
+### Added
+- List / export take **`?kpi=<index>`**: the server applies that card's own
+  rules (stage, status, period, follow-up due, overdue), so the list total is
+  the card's number. Card rules now live in one place (`kpiScope`, `kpiWindow`).
+
+## 2026-12-04 (Orders charts)
+
+### Added
+- Two more list chart kinds: **`monthly`** (a money field per month of a date,
+  the last `months` months, open/active records only) and **`valueBy`** (a money
+  field summed per `groupBy` - a filterable dropdown or a lookup - largest first,
+  top `limit`). Lookup names follow the user's read access.
+- Orders: **Order value by month** (last 12 months), **Order value by product /
+  service** (click to filter the list) and **Top 10 accounts** (click to open the
+  account). Cancelled orders are left out of all three.
+
+## 2026-12-04 (Opportunities charts)
+
+### Added
+- List `charts` take a **`kind`**: `share` (default, as before), `stageValue` (a
+  money field summed per open stage, pipeline order) and `upcoming` (a money field
+  on open records per month of a date, this month plus `months - 1`, and a
+  "Date passed" column for open ones whose date is already behind). A `share`
+  chart with `stage: lost` counts lost records only. All checked at startup.
+- GET `/:entity/reports/chart/:index` returns a stageValue / upcoming chart's
+  numbers, in the caller's row scope.
+- Opportunities: **Pipeline value by stage** (click a stage to filter the list),
+  **Expected closures** (next 6 months), **Why deals are lost** (click a reason:
+  the Lost tab filtered to it). Reason lost is now a filterable dropdown.
+
+## 2026-12-03 (Enquiries charts)
+
+### Added
+- **`spark: true`** on a `kpis` card adds six weekly mini columns (oldest left,
+  this week solid) under the number. Enquiries' "New this month" uses it.
+- **Entity `charts`** config: `[{ field, title }]`, filterable dropdowns only
+  (checked at startup). Draws ranked bars under the stat cards - count, share and
+  converted % per option, hover for open / won / lost, click a bar to filter the
+  list, "Show as table" for exact figures, "Hide charts" remembered per browser.
+  Enquiries gets **Enquiries by channel**.
+
+## 2026-12-03 (Intake rules - INTAKE_PLAN.md phase A)
+
+### Added
+- **`requiredWhen`** field option: required only while another field holds one of
+  the listed values. Enforced by the server validator, checked by the config
+  loader (unknown trigger field or value fails at startup), mirrored in the form.
+- Enquiries: **follow-up date required** on open stages (contacted, qualified,
+  proposal), **Lost reason** required on Lost, **Referred by** required when the
+  channel is Referral. The gym, restaurant and real-estate types point the same
+  rules at their own stages.
+- Channel list gains Field visit, Exhibition and Campaign; the field is labelled
+  **Channel** and is filterable.
+- Pipeline board: dropping a card on a stage that needs a date or reason opens a
+  small form for just those fields instead of failing.
+
+### Changed
+- The record form checks only the fields an edit changes, like the server, so an
+  old record missing a newer required field can still be saved (UX review item 9).
+- Demo seed gives contacted leads a follow-up date and referrals a referrer.
+
+## 2026-12-03 (One intake form, product/service filters and charts)
+
+### Changed
+- **One Enquiries list** replaces the separate gym, restaurant and real-estate
+  lead lists. `_metadata.yaml` `hiddenEntities` keeps those configs loaded (old
+  records stay intact) but out of the menu, dashboard, follow-ups and Reports.
+- The enquiry form asks **Enquiry for** (Product / Service), then **Which product /
+  service** - a linked dropdown that only offers the chosen type's options.
+  Products: Billing CRM, Sales CRM, Finance Management Software, Gym CRM (FitNex),
+  Real Estate CRM (PlotNex). Services: Website Development, Digital Marketing,
+  Meta & Google Ads, AI Development. The same pair is on opportunities and orders,
+  and convert / Closed Won carry it forward.
+- **Scheduling hidden** (appointments, staff, departments): not used for
+  Visionnex's sales; data kept, one line in `hiddenEntities` to bring it back.
+- **Forms, Broadcasts and Integrations removed from the menu** until they have a
+  backend: their screens run on in-browser sample data, so nothing built or sent
+  there is saved. The working Website API keys page now has its own Settings link.
+
+### Security
+- A hidden entity's public form is closed (404). The gym, restaurant and
+  real-estate forms no longer accept submissions into lists nobody sees.
+
+### Added
+- **Dashboard charts** from `config/dashboard.yaml` (`GET /dashboard/charts`):
+  sales funnel (each step a stat-card count, as a share of enquiries), order
+  value by month for 12 months (financial-year start marked), and payments due by
+  age (not yet due, 1-30, 31-60, 61-90, 90+ days) as a segmented bar on a
+  validated one-hue ramp. Each has hover detail and a table view; charts over a
+  list the viewer cannot open are left out.
+- **Stat cards** on every list and the dashboard: icon, label, number, hint and a
+  coloured edge, set per entity in YAML (`kpis`: count / sum / rate, by stage,
+  status, period this month or financial year, follow-up due, overdue by a date
+  field) and worked out by `GET /:entity/reports/kpis` in the user's row scope.
+- **Tabs** above each list with closed stages: Open / Converted (won) / Lost / All
+  (`?stage_group=`). Lists open on Open.
+- **Labelled filter panel** with Clear filters, and a **Next step** banner on
+  Enquiries: how many are still New, and the oldest one to call first.
+- **Dashboard** rebuilt as one section of stat cards per list, in sidebar order.
+- Enquiry stage "Won" is now labelled **Converted** (value unchanged).
+- **Automatic invoices.** A new order (including one a deal creates on Closed
+  Won) raises one draft invoice: same account, amount = order value, 18% GST,
+  due in 15 days. It shows under the order and the account as well as Invoices.
+- **Invoice numbers** fill themselves when left empty: INV-2026-0001, ... per
+  year (`autoNumber`); deleted numbers are never reused.
+- **18% GST checkbox** beside the GST amount (`besideField`). GST, total incl.
+  GST and balance due are calculated fields, worked out by the server and shown
+  live in the form.
+- Calculated fields (`formula`) are now actually computed on every create and
+  update (they were parsed but never run, so lead score was always empty).
+  Formulas are checked at boot. The form uses a copy of the formula engine
+  (`frontend/src/shared/formulaEngine.ts`); a test fails if the copies differ.
+- FieldMap `@today+N` (e.g. a due date 15 days on).
+- **Columns** button on every list: a checklist of all fields; the ticked ones
+  become the table's columns on Save. Kept per user and per list in the browser;
+  "Default" returns to the config's `showInList` set. The name column always shows.
+- `optionsBy` on a select field: a linked dropdown, checked on the server ("X does
+  not belong to Y"), re-checked when only the parent changes.
+- `filterable` on a select field: a dropdown in the list filters (`?f.<field>=`,
+  also honoured by CSV export) and a breakdown in Reports.
+- `GET /api/:entity/reports/breakdown?field=&from=&to=&f.*=`: total, open, won and
+  lost per option, in the user's row scope.
+- Reports: "by product / service" (or industry, label, priority) as ranked bars
+  with count and share %, a Product vs Service split bar, period and type filters,
+  hover detail, a table view, and a click-through to the filtered list.
+
+## 2026-12-03 (Accounts, contacts, convert, notes, auto-orders)
+
+Closes the biggest gaps found in a review of another CRM: the
+B2B sales flow lead → account + contact + deal → order. Every piece is an
+engine feature switched on by config, so any client bundle can use it.
+
+### Added
+- **Account**, **Contact** and **Invoice** entities. Accounts have a
+  group parent, GSTIN, address and an Indian state list; invoices track amount,
+  GST, paid so far and due date.
+- **Linked records.** Lookup fields now work end to end: the server checks a link
+  points at a live record of the right type that the user may see, list and
+  detail responses carry each link's name (`links`), and a list can be filtered
+  by link (`?link.account=<id>`). Names of records outside the user's scope are
+  never sent.
+- **Related lists** `GET /api/:entity/:id/related`: every record of any type that
+  links here (an account's contacts, deals, orders, invoices), with a pre-linked
+  "+ Add" on the record page.
+- **Calls, meetings, emails and notes** `GET|POST /api/:entity/:id/notes`, on any
+  entity with `notes.enabled`. Append-only. A note's next follow-up is copied to
+  the record, and `notes.autoStatus` moves a New lead to Contacted when a call,
+  meeting or email is logged. New `notes` table (migration 004).
+- **Convert** `POST /api/:entity/:id/convert`, from the entity's `convert` config:
+  a lead becomes an account (if it has a company), a contact and an opportunity,
+  linked together. All or nothing: a failure removes what was made. Refused twice.
+- **Stage hooks** (`onStage`): an opportunity reaching Closed Won creates its order
+  once, even for an agent who cannot create orders by hand. If the order cannot be
+  made the deal is still saved and the reason is in its history.
+- Field maps for convert and hooks: field names, `=literal`, `@self`, `@alias`,
+  `@today` and `a|b` fallbacks, all checked at boot.
+- Opportunity: account and contact links, label (hot/warm/cold), currency, city,
+  inside sales, reason lost. Lead: company, designation, city, service interest,
+  expected value, label.
+- Frontend: searchable picker for link fields, money input, Convert button, notes
+  panel, related tables, pre-filled create form from "+ Add".
+- Sidebar groups Sales and Orders & billing; `only:` lists keep their YAML order.
+
+### Changed
+- Visionnex dropdowns replace the old Flask ones on Opportunity and Order: services
+  (CRM, Billing Software, Finance Management, Digital Marketing, Website
+  Development, Meta & Google Ads, AI Development), sub services, industries and
+  sources.
+- Account manager, next action owner and relationship-by are user fields, not free
+  text, so one person has one name everywhere (UX review item 8).
+- Editing only checks the fields the edit changes. A record saved before a field
+  became required, or holding a retired dropdown value, stays editable (UX review item 9).
+
+### Fixed
+- Dates showed a day early in India: Postgres `date` columns were turned into a
+  midnight-IST instant and sent as the previous day in UTC. Dates now stay
+  `YYYY-MM-DD`. `@today` uses the business time zone (`APP_TIMEZONE`, default
+  Asia/Kolkata).
+- Money fields rendered as "Unknown field type" text boxes.
+
+---
+
 ## 2026-10-29 (Opportunities, Orders, CSV import and export)
 
 Closes the gaps between this CRM and the live Flask Pipeline Manager (Flask), so the

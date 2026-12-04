@@ -26,6 +26,8 @@ import WebsiteApiPage from './features/websiteApi';
 import PublicFormPage from './features/publicForms';
 import DashboardPage from './features/dashboard';
 import FollowUpsPage from './features/followups';
+import ConnectionsPage from './features/connections';
+import WebsiteLeadsPage from './features/websiteLeads';
 import UserManagementPage from './features/userManagement';
 import LoginPage from './pages/LoginPage';
 import { RequireAuth } from './components/RequireAuth';
@@ -54,6 +56,7 @@ const router = createBrowserRouter([
       { index: true, element: <Navigate to="/dashboard" replace /> },
       { path: 'dashboard', element: <DashboardPage /> },
       { path: 'followups', element: <FollowUpsPage /> },
+      { path: 'website-leads', element: <WebsiteLeadsPage /> },
       { path: 'user-management', element: <UserManagementPage /> },
       { path: 'reports', element: <ReportsPage /> },
       { path: 'admin', element: <AdminPage /> },
@@ -61,6 +64,7 @@ const router = createBrowserRouter([
       { path: 'forms', element: <FormsPage /> },
       { path: 'broadcasts', element: <BroadcastsPage /> },
       { path: 'integrations/website', element: <WebsiteApiPage /> },
+      { path: 'connections', element: <ConnectionsPage /> },
       { path: ':entityKey', element: <EntityListPage /> },
       { path: ':entityKey/:id', element: <RecordDetailPage /> },
     ],
@@ -76,3 +80,13 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     </ThemeProvider>
   </React.StrictMode>,
 );
+
+// Installable app: register the service worker (public/sw.js) in the built app
+// only - in development it would serve stale files over Vite's hot reload.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {
+      /* not https, or blocked: the CRM still works as a website */
+    });
+  });
+}

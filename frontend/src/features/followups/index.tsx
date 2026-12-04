@@ -72,7 +72,7 @@ export default function FollowUpsPage() {
         </div>
       ) : (
         <div className="table-wrap">
-          <table>
+          <table className="followup-table">
             <thead>
               <tr>
                 <th>Lead</th>
@@ -87,16 +87,16 @@ export default function FollowUpsPage() {
             <tbody>
               {list.map((r) => (
                 <tr key={`${r.entityKey}-${r.id}`}>
-                  <td>
+                  <td data-label="Lead" className="fu-lead">
                     <Link to={`/${r.entityKey}/${r.id}`}>{r.full_name || '(no name)'}</Link>
                   </td>
-                  <td>{r.entityLabel}</td>
-                  <td>{r.phone}</td>
-                  <td>{r.status}</td>
-                  <td>{r.owner_id ? (users.get(r.owner_id) ?? '-') : 'Unassigned'}</td>
-                  <td>{r.next_follow_up}</td>
-                  <td>
-                    <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap' }}>
+                  <td data-label="Type">{r.entityLabel}</td>
+                  <td data-label="Phone">{r.phone ? <a href={`tel:${r.phone}`}>{r.phone}</a> : '-'}</td>
+                  <td data-label="Stage">{r.status}</td>
+                  <td data-label="Owner">{r.owner_id ? (users.get(r.owner_id) ?? '-') : 'Unassigned'}</td>
+                  <td data-label="Due">{r.next_follow_up}</td>
+                  <td data-label="Reschedule" className="fu-actions">
+                    <span className="reschedule">
                       {[1, 3, 7].map((d) => (
                         <button
                           key={d}
@@ -108,6 +108,7 @@ export default function FollowUpsPage() {
                         </button>
                       ))}
                       <input
+                        className="reschedule-date"
                         type="date"
                         aria-label={`Pick a new follow-up date for ${r.full_name}`}
                         min={t}

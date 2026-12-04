@@ -14,8 +14,8 @@
 
 key: general-lead
 version: 3
-label: Lead
-labelPlural: Leads
+label: Enquiry
+labelPlural: Enquiries
 icon: user-plus
 description: Generic lead type used when no vertical template applies.
 
@@ -46,13 +46,123 @@ fields:
     showInList: true
     searchable: true
 
+  # B2B details. Optional: a walk-in enquiry may be a person, not a company.
+  # Filled in, they become the account and contact when the lead is converted.
+  - name: company
+    label: Company
+    type: text
+    required: false
+    validation: { maxLength: 160 }
+    showInList: true
+    searchable: true
+
+  - name: designation
+    label: Designation
+    type: text
+    required: false
+    validation: { maxLength: 80 }
+
+  - name: city
+    label: City
+    type: text
+    required: false
+    validation: { maxLength: 80 }
+    showInList: true
+
+  # What they want: a Product or a Service, then which one. The second list
+  # only offers what belongs to the first (optionsBy). Edit these two lists to
+  # change what Visionnex sells; deals and orders use the same lists.
+  - name: offering_type
+    label: Enquiry for
+    type: select
+    required: false
+    options: [product, service]
+    filterable: true
+    showInList: true
+
+  - name: offering
+    label: Which product / service
+    type: select
+    required: false
+    filterable: true
+    showInList: true
+    options:
+      - Billing CRM
+      - Sales CRM
+      - Finance Management Software
+      - "Gym CRM (FitNex)"
+      - "Real Estate CRM (PlotNex)"
+      - Website Development
+      - Digital Marketing
+      - "Meta & Google Ads"
+      - AI Development
+    optionsBy:
+      field: offering_type
+      options:
+        product:
+          - Billing CRM
+          - Sales CRM
+          - Finance Management Software
+          - "Gym CRM (FitNex)"
+          - "Real Estate CRM (PlotNex)"
+        service:
+          - Website Development
+          - Digital Marketing
+          - "Meta & Google Ads"
+          - AI Development
+
+  # Which kind of business is asking. Replaces the separate gym / restaurant /
+  # property enquiry lists: one form, filter by industry instead.
+  - name: industry
+    label: Industry
+    type: select
+    required: false
+    filterable: true
+    showInList: true
+    options:
+      - Retail
+      - Restaurants & Food
+      - Healthcare & Clinics
+      - Education
+      - Real Estate
+      - Manufacturing
+      - Gyms & Fitness
+      - Professional Services
+      - IT/ITES
+      - Hospitality
+      - Others
+
+  - name: expected_value
+    label: Expected value (INR)
+    type: currency
+    required: false
+    validation: { min: 0 }
+
+  - name: label
+    label: Label
+    type: select
+    required: false
+    filterable: true
+    options: [hot, warm, cold]
+    showInList: true
+
+  # The CHANNEL the enquiry came through - never a person's name. Mixing
+  # people into this list made a reviewed CRM's source report unreadable (review item 13);
+  # who referred them goes in referred_by.
   - name: source
-    label: Source
+    label: Channel
     type: select
     required: true
     default: manual
-    options: [manual, web_form, whatsapp, instagram, facebook, referral, walk_in, import]
+    options: [manual, web_form, ads, whatsapp, instagram, facebook, referral, walk_in, field_visit, exhibition, campaign, import]
+    filterable: true
     showInList: true
+
+  - name: referred_by
+    label: Referred by
+    type: text
+    requiredWhen: { field: source, in: [referral] }
+    validation: { maxLength: 120 }
 
   # Attribution beyond a bare source enum: which campaign actually produced the
   # lead, so spend can be judged against paying customers rather than clicks.
@@ -64,6 +174,55 @@ fields:
     required: false
     showInList: false
 
+  # --- from the website ----------------------------------------------------
+  # Sent by our own website through its API key (publicForm.apiFields), never
+  # typed by a visitor on the hosted form. Kept as they arrived so "which ad,
+  # which page" can be answered later.
+  - name: website_form
+    label: Website form
+    type: select
+    options: [contact, landing, audit, demo, meta_form, google_form]
+    filterable: true
+    showInList: false
+
+  - name: interest
+    label: Asked about
+    type: text
+    validation: { maxLength: 200 }
+
+  - name: budget
+    label: Budget (as told)
+    type: text
+    validation: { maxLength: 100 }
+
+  - name: utm_source
+    label: Ad / campaign source
+    type: text
+    filterable: true
+    validation: { maxLength: 300 }
+
+  - name: utm_medium
+    label: Ad medium
+    type: text
+    validation: { maxLength: 300 }
+
+  - name: utm_campaign
+    label: Ad campaign
+    type: text
+    filterable: true
+    validation: { maxLength: 300 }
+
+  - name: ad_click
+    label: Ad platform
+    type: select
+    options: [google, meta, microsoft]
+    filterable: true
+
+  - name: landing_page
+    label: Landing page
+    type: text
+    validation: { maxLength: 300 }
+
   - name: status
     label: Status
     type: select
@@ -72,6 +231,14 @@ fields:
     options: [new, contacted, qualified, proposal, won, lost]
     showInList: true
     pipelineStage: true
+
+  # Without a reason, a lost report only says "lost". Asked for on the move to Lost.
+  - name: lost_reason
+    label: Lost reason
+    type: select
+    requiredWhen: { field: status, in: [lost] }
+    filterable: true
+    options: [price, no_budget, no_response, not_a_fit, timing, chose_another_vendor, duplicate, spam, other]
 
   - name: owner_id
     label: Owner
@@ -119,10 +286,14 @@ fields:
     required: false
     validation: { maxLength: 5000 }
 
+  # Required while the enquiry is being worked, so it always shows up on the
+  # Follow-ups page. A reviewed CRM let a Contacted lead sit with no date, and its "due"
+  # count quietly left those out (review item 7). Not required on New: a web
+  # enquiry arrives without one, and the Follow-ups page lists those separately.
   - name: next_follow_up
     label: Next follow-up
     type: date
-    required: false
+    requiredWhen: { field: status, in: [contacted, qualified, proposal] }
     showInList: true
 
 pipeline:
@@ -132,7 +303,7 @@ pipeline:
     - { value: contacted, label: Contacted, color: blue }
     - { value: qualified, label: Qualified, color: indigo }
     - { value: proposal,  label: Proposal,  color: amber }
-    - { value: won,       label: Won,       color: green,  terminal: true }
+    - { value: won,       label: Converted,       color: green,  terminal: true }
     - { value: lost,      label: Lost,      color: red,    terminal: true }
 
   # Stage transitions are ENFORCED server-side, not merely suggested in the UI.
@@ -152,6 +323,56 @@ pipeline:
       won:       { allowedNext: [] }
       lost:      { allowedNext: [] }
 
+# Convert: one click turns a worked lead into an account (if it has a company),
+# a contact and an opportunity, linked together. All or nothing.
+convert:
+  label: Convert to account and deal
+  fromStatus: [contacted, qualified, proposal]
+  setStatus: won
+  targets:
+    - entity: account
+      as: account
+      skipIfEmpty: company
+      map:
+        full_name: company
+        city: city
+        industry_vertical: industry
+        owner_id: owner_id
+        status: "=prospect"
+    - entity: contact
+      as: contact
+      map:
+        full_name: full_name
+        phone: phone
+        email: email
+        designation: designation
+        account: "@account"
+        owner_id: owner_id
+        whatsapp_opt_in: whatsapp_opt_in
+        is_primary: "=true"
+    - entity: opportunity
+      as: opportunity
+      map:
+        full_name: company|full_name
+        account_name: company|full_name
+        account: "@account"
+        contact: "@contact"
+        offering_type: offering_type
+        service_line: offering
+        industry_vertical: industry
+        value: expected_value
+        label: label
+        city: city
+        owner_id: owner_id
+        notes: notes
+        status: "=qualified"
+
+# Logging a call, meeting or email on a New lead marks it Contacted, so the
+# stage reflects real work without a second click.
+notes:
+  enabled: true
+  autoStatus: { from: new, to: contacted, kinds: [call, meeting, email] }
+
 views:
   list:
     defaultSort: { field: created_at, direction: desc }
@@ -167,8 +388,12 @@ views:
 publicForm:
   enabled: true
   writableFields: [full_name, phone, email, notes, whatsapp_opt_in, email_opt_in]
+  # Only through a website API key (our own site), never on the hosted form.
+  apiFields: [company, city, website_form, interest, budget, utm_source, utm_medium, utm_campaign, ad_click, landing_page]
   onSubmit:
     setSource: web_form
+    # A lead from an ad (ad_click set, or a paid utm_medium) gets the Ads channel.
+    paidSource: ads
     setStatus: new
     route: true          # hand to leadRouting.ts
     rateLimitPerMinute: 10
@@ -207,3 +432,15 @@ permissions:
     viewer:
       lead_score: hidden
       notes: readonly
+
+# Stat cards at the top of the list and on the dashboard.
+kpis:
+  - { label: New this month, icon: user-plus, tone: blue, period: this_month, hint: Enquiries received, spark: true }
+  - { label: Due for follow-up, icon: alarm, tone: amber, followUpDue: true, hint: Today or overdue }
+  - { label: Interested, icon: thumbs-up, tone: green, status: [qualified, proposal], hint: Qualified or proposal sent }
+  - { label: Converted, icon: arrow-right, tone: violet, stage: won, hint: Became an account and deal }
+  - { label: Conversion rate, icon: trending-up, tone: teal, measure: rate, hint: Of all enquiries }
+
+# Charts under the stat cards: which channel brings enquiries, and which converts.
+charts:
+  - { field: source, title: Enquiries by channel }

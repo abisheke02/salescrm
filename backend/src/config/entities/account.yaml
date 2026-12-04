@@ -1,0 +1,205 @@
+# account.yaml - a company: prospect or client.
+#
+# The anchor of B2B selling. Contacts, opportunities, orders and invoices link to
+# an account through lookup fields, and the account page lists them all
+# (GET /:entity/:id/related) - no account-specific code.
+#
+# Deliberately few required fields. The UX review (item 9) showed what happens
+# when an account form demands address, city, manager and a contact: old
+# accounts become uneditable. Only the name is required; the rest is encouraged,
+# and the engine only checks fields that an edit actually changes.
+
+key: account
+version: 1
+label: Account
+labelPlural: Accounts
+icon: building
+description: A company you sell to - a prospect or a client - with its contacts and deals.
+dashboard: false
+
+fields:
+  - name: full_name
+    label: Account name
+    type: text
+    required: true
+    validation: { minLength: 2, maxLength: 160 }
+    showInList: true
+    searchable: true
+
+  - name: status
+    label: Type
+    type: select
+    required: true
+    default: prospect
+    options: [prospect, client, inactive]
+    showInList: true
+    pipelineStage: true
+
+  - name: industry_vertical
+    label: Industry
+    type: select
+    required: false
+    options:
+      - Retail
+      - Restaurants & Food
+      - Healthcare & Clinics
+      - Education
+      - Real Estate
+      - Manufacturing
+      - Gyms & Fitness
+      - Professional Services
+      - IT/ITES
+      - Hospitality
+      - Others
+    showInList: true
+
+  # Group of companies: a branch or subsidiary points at its parent account.
+  - name: parent_account
+    label: Part of (group)
+    type: lookup
+    lookupEntity: account
+    lookupDisplayField: full_name
+    required: false
+
+  - name: owner_id
+    label: Account manager
+    type: user
+    required: false
+    showInList: true
+
+  - name: phone
+    label: Office phone
+    type: phone
+    required: false
+    validation: { pattern: '^\+?[0-9]{10,15}$' }
+    searchable: true
+
+  - name: email
+    label: Office email
+    type: email
+    required: false
+    validation: { maxLength: 200 }
+    searchable: true
+
+  - name: website
+    label: Website
+    type: text
+    required: false
+    validation: { maxLength: 200 }
+
+  - name: gstin
+    label: GSTIN
+    type: text
+    required: false
+    validation: { pattern: '^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$' }
+
+  - name: address
+    label: Address
+    type: textarea
+    required: false
+    validation: { maxLength: 500 }
+
+  - name: city
+    label: City
+    type: text
+    required: false
+    validation: { maxLength: 80 }
+    showInList: true
+
+  - name: state
+    label: State
+    type: select
+    required: false
+    default: Tamil Nadu
+    options:
+      - Andhra Pradesh
+      - Arunachal Pradesh
+      - Assam
+      - Bihar
+      - Chhattisgarh
+      - Goa
+      - Gujarat
+      - Haryana
+      - Himachal Pradesh
+      - Jharkhand
+      - Karnataka
+      - Kerala
+      - Madhya Pradesh
+      - Maharashtra
+      - Manipur
+      - Meghalaya
+      - Mizoram
+      - Nagaland
+      - Odisha
+      - Punjab
+      - Rajasthan
+      - Sikkim
+      - Tamil Nadu
+      - Telangana
+      - Tripura
+      - Uttar Pradesh
+      - Uttarakhand
+      - West Bengal
+      - Andaman and Nicobar Islands
+      - Chandigarh
+      - Dadra and Nagar Haveli and Daman and Diu
+      - Delhi
+      - Jammu and Kashmir
+      - Ladakh
+      - Lakshadweep
+      - Puducherry
+      - Outside India
+
+  - name: pin_code
+    label: PIN code
+    type: text
+    required: false
+    validation: { pattern: '^[0-9]{6}$' }
+
+  - name: next_follow_up
+    label: Next follow-up
+    type: date
+    required: false
+
+  - name: notes
+    label: Notes
+    type: textarea
+    required: false
+    validation: { maxLength: 5000 }
+
+pipeline:
+  field: status
+  stages:
+    - { value: prospect, label: Prospect, color: blue }
+    - { value: client,   label: Client,   color: green }
+    - { value: inactive, label: Inactive, color: slate }
+  transitions:
+    enforce: false
+    rules: {}
+
+views:
+  list:
+    defaultSort: { field: full_name, direction: asc }
+    pageSize: 25
+
+notes:
+  enabled: true
+
+publicForm:
+  enabled: false
+  writableFields: []
+  onSubmit: {}
+
+permissions:
+  create: [admin, manager, agent]
+  read:   [admin, manager, agent]
+  update: [admin, manager, agent]
+  delete: [admin]
+
+# Stat cards at the top of the list and on the dashboard.
+kpis:
+  - { label: Accounts, icon: building, tone: blue, hint: All companies }
+  - { label: Clients, icon: badge-check, tone: green, status: [client], hint: Buying from us }
+  - { label: Prospects, icon: target, tone: amber, status: [prospect], hint: Not buying yet }
+  - { label: New this month, icon: plus-square, tone: violet, period: this_month }
+  - { label: Follow-up due, icon: alarm, tone: red, followUpDue: true, hint: Today or overdue }

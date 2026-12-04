@@ -32,7 +32,7 @@ run('opportunities and orders against a real database', () => {
     full_name: 'ERP rollout',
     account_name: 'Sri Lakshmi Textiles',
     value: 250000,
-    service_line: 'Software Development',
+    service_line: 'Website Development',
     ...extra,
   });
   const sale = (extra: Record<string, unknown> = {}) => ({

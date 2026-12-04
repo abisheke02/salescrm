@@ -8,7 +8,7 @@
 
 import { createHmac } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import type { Server } from 'node:http';
+import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { resetCaptureLimits } from '../../src/api/leadCapture.js';
 import { query } from '../../src/db/index.js';
@@ -210,12 +210,12 @@ run('website lead capture over HTTP', () => {
 
   it('names every field that is not accepted instead of dropping it', async () => {
     const { plaintext } = await makeKey();
-    const res = await capture(plaintext, lead('9876543210', { utm_source: 'ads', status: 'won', owner_id: 'x' }), {
+    const res = await capture(plaintext, lead('9876543210', { favourite_colour: 'blue', status: 'won', owner_id: 'x' }), {
       origin: SITE,
     });
     expect(res.status).toBe(400);
     const { message } = (await res.json()) as { message: string };
-    expect(message).toContain('utm_source');
+    expect(message).toContain('favourite_colour');
     expect(message).toContain('status');
     expect(message).toContain('set by the CRM');
     expect(await leadCount()).toBe(0);
@@ -344,6 +344,302 @@ run('website lead capture over HTTP', () => {
     it('does not require a signature when the key was made without one', async () => {
       const { plaintext } = await makeKey({ kind: 'secret', allowedOrigins: [] });
       expect((await capture(plaintext, lead())).status).toBe(201);
+    });
+  });
+
+  // --- our own website: extra fields, ads channel, job applications --------------
+
+  describe('website fields (publicForm.apiFields)', () => {
+    const stored = async (phone: string) =>
+      (
+        await query<{ source: string; data: Record<string, unknown> }>(
+          `SELECT source, data FROM records WHERE entity_key = 'general-lead' AND phone LIKE $1`,
+          [`%${phone}`],
+        )
+      ).rows[0];
+
+    it('accepts campaign tags and the form name through a key, and keeps them', async () => {
+      const { plaintext } = await makeKey({ kind: 'secret', allowedOrigins: [] });
+      const res = await capture(
+        plaintext,
+        lead('9876500001', {
+          company: 'Asha Stores',
+          website_form: 'contact',
+          interest: 'Website Development',
+          utm_source: 'newsletter',
+          utm_medium: 'email',
+          utm_campaign: 'dec-offer',
+        }),
+      );
+      expect(res.status).toBe(201);
+      const row = await stored('9876500001');
+      expect(row.source).toBe('web_form');
+      expect(row.data).toMatchObject({ company: 'Asha Stores', website_form: 'contact', utm_campaign: 'dec-offer' });
+    });
+
+    it('gives a lead from an ad the Ads channel (ad click or paid medium)', async () => {
+      const { plaintext } = await makeKey({ kind: 'secret', allowedOrigins: [] });
+      expect((await capture(plaintext, lead('9876500002', { ad_click: 'google' }))).status).toBe(201);
+      expect((await capture(plaintext, lead('9876500003', { utm_medium: 'cpc', utm_source: 'google' }))).status).toBe(201);
+      expect((await stored('9876500002')).source).toBe('ads');
+      expect((await stored('9876500003')).source).toBe('ads');
+    });
+
+    it('never accepts those fields on the hosted public form', async () => {
+      const res = await fetch(`${base}/api/public/forms/general-lead`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(lead('9876500004', { utm_campaign: 'x' })),
+      });
+      expect(res.status).toBe(400);
+      expect(await leadCount()).toBe(0);
+    });
+
+    it('takes job applications only through a key, never as a hosted form', async () => {
+      expect((await fetch(`${base}/api/public/forms/job-application`)).status).toBe(404);
+      const anonymous = await fetch(`${base}/api/public/forms/job-application`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ full_name: 'Ravi', phone: '9876500005', role_applied: 'Developer' }),
+      });
+      expect(anonymous.status).toBe(404);
+
+      const { plaintext } = await makeKey({ kind: 'secret', allowedOrigins: [], targetEntity: 'job-application' });
+      const res = await capture(plaintext, {
+        full_name: 'Ravi Kumar',
+        phone: '9876500005',
+        email: 'ravi@example.com',
+        role_applied: 'Full-stack developer',
+        qualification: 'B.E. CSE',
+      });
+      expect(res.status).toBe(201);
+      const rows = await query<{ status: string }>(`SELECT status FROM records WHERE entity_key = 'job-application'`);
+      expect(rows.rows.map((r) => r.status)).toEqual(['new']);
+    });
+  });
+
+  describe('ping (connection check from a website admin panel)', () => {
+    const ping = (key: string, headers: Record<string, string> = {}) =>
+      fetch(`${base}/api/capture/v1/ping`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-api-key': key, ...headers },
+        body: '{}',
+      });
+    const sign = (secret: string, body = '{}') => {
+      const ts = String(Math.floor(Date.now() / 1000));
+      return { 'x-timestamp': ts, 'x-signature': createHmac('sha256', secret).update(`${ts}.${body}`).digest('hex') };
+    };
+
+    it('confirms a signed secret key and names its form, storing and logging nothing', async () => {
+      const created = await makeKey({ kind: 'secret', allowedOrigins: [], requireSignature: true, label: 'Website leads' });
+      const res = await ping(created.plaintext, sign(created.signingSecret!));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, targetEntity: 'general-lead', label: 'Website leads' });
+      expect(await leadCount()).toBe(0);
+      expect(await deliveries()).toHaveLength(0);
+    });
+
+    it('says what is wrong: bad signing secret, unknown key, browser key', async () => {
+      const created = await makeKey({ kind: 'secret', allowedOrigins: [], requireSignature: true });
+      const bad = await ping(created.plaintext, sign('not-the-secret'));
+      expect(bad.status).toBe(401);
+      expect(((await bad.json()) as { message: string }).message).toMatch(/signing secret is wrong/);
+      expect((await ping('sk_live_unknown')).status).toBe(401);
+      const pub = await makeKey();
+      expect((await ping(pub.plaintext)).status).toBe(403);
+    });
+  });
+
+  describe('ad lead forms (Google, Meta)', () => {
+    const stored = async (phone: string) =>
+      (
+        await query<{ source: string; full_name: string; data: Record<string, unknown> }>(
+          `SELECT source, full_name, data FROM records WHERE entity_key = 'general-lead' AND phone LIKE $1`,
+          [`%${phone}`],
+        )
+      ).rows;
+
+    const google = (body: unknown) =>
+      fetch(`${base}/api/capture/v1/google-leads`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+
+    const googleLead = (key: string, leadId: string, phone: string) => ({
+      lead_id: leadId,
+      form_id: 111,
+      campaign_id: 222,
+      google_key: key,
+      user_column_data: [
+        { column_id: 'FULL_NAME', column_name: 'Full Name', string_value: 'Meena Iyer' },
+        { column_id: 'PHONE_NUMBER', column_name: 'User Phone', string_value: phone },
+        { column_id: 'EMAIL', string_value: 'meena@example.com' },
+        { column_id: 'CITY', string_value: 'Chennai' },
+        { column_name: 'Which service?', string_value: 'Billing software' },
+      ],
+    });
+
+    it('stores a Google lead form lead once, as an Ads enquiry, with every answer', async () => {
+      const { plaintext } = await makeKey({ kind: 'secret', allowedOrigins: [] });
+      const first = await google(googleLead(plaintext, 'G-1', '+91 98765 00011'));
+      expect(first.status).toBe(200);
+      // Google retries: the same lead id never makes a second record.
+      expect((await google(googleLead(plaintext, 'G-1', '+91 98765 00011'))).status).toBe(200);
+
+      const rows = await stored('9876500011');
+      expect(rows).toHaveLength(1);
+      expect(rows[0].source).toBe('ads');
+      expect(rows[0].full_name).toBe('Meena Iyer');
+      expect(rows[0].data).toMatchObject({ website_form: 'google_form', ad_click: 'google', city: 'Chennai', utm_campaign: 'google-222' });
+      expect(String(rows[0].data.notes)).toContain('Which service?: Billing software');
+
+      const log = await deliveries();
+      expect(log.map((d) => d.outcome)).toEqual(expect.arrayContaining(['accepted', 'duplicate']));
+      expect(JSON.stringify(log)).not.toContain(plaintext);
+    });
+
+    it('shows each source on the Connections page, to admins only', async () => {
+      const { plaintext } = await makeKey({ kind: 'secret', allowedOrigins: [] });
+      await google(googleLead(plaintext, 'G-9', '9876500019'));
+      await capture(plaintext, lead('9876500020'));
+      const res = await admin('GET', '/connections');
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        sources: { source: string; accepted: number }[];
+        hq: { enabled: boolean };
+        meta: Record<string, boolean>;
+      };
+      expect(body.sources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ source: 'google', accepted: 1 }),
+          expect.objectContaining({ source: 'website', accepted: 1 }),
+        ]),
+      );
+      expect(body.hq.enabled).toBe(false);
+      expect(Object.values(body.meta).every((v) => typeof v === 'boolean')).toBe(true);
+      expect((await admin('GET', '/connections', undefined, await login('priya@test.local'))).status).toBe(403);
+    });
+
+    it('refuses a wrong key, a publishable key and a key that needs a signature', async () => {
+      expect((await google(googleLead('sk_live_nope', 'G-2', '9876500012'))).status).toBe(401);
+      const pub = await makeKey();
+      expect((await google(googleLead(pub.plaintext, 'G-3', '9876500012'))).status).toBe(401);
+      const signed = await makeKey({ kind: 'secret', allowedOrigins: [], requireSignature: true });
+      const res = await google(googleLead(signed.plaintext, 'G-4', '9876500012'));
+      expect(res.status).toBe(401);
+      expect(((await res.json()) as { message: string }).message).toMatch(/signing off/);
+      expect(await leadCount()).toBe(0);
+    });
+
+    describe('Meta Instant Forms', () => {
+      const APP_SECRET = 'test-app-secret';
+      let graph: Server;
+      let graphHits = 0;
+
+      beforeAll(async () => {
+        graph = createServer((req, res) => {
+          graphHits++;
+          const id = decodeURIComponent((req.url ?? '').split('?')[0].split('/').pop() ?? '');
+          if (!(req.url ?? '').includes('access_token=page-token')) {
+            res.writeHead(400, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: 'Invalid OAuth access token' } }));
+            return;
+          }
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              id,
+              form_id: 'F1',
+              ad_id: 'A1',
+              campaign_id: 'C9',
+              field_data: [
+                { name: 'full_name', values: ['Karthik S'] },
+                { name: 'phone_number', values: ['+919876500021'] },
+                { name: 'email', values: ['karthik@example.com'] },
+                { name: 'what_do_you_need?', values: ['Restaurant POS'] },
+              ],
+            }),
+          );
+        }).listen(0);
+        process.env.META_GRAPH_URL = `http://127.0.0.1:${(graph.address() as AddressInfo).port}/v21.0`;
+        process.env.META_APP_SECRET = APP_SECRET;
+        process.env.META_VERIFY_TOKEN = 'verify-me';
+        process.env.META_PAGE_TOKEN = 'page-token';
+      });
+
+      afterAll(async () => {
+        await new Promise((r) => graph.close(r));
+        for (const k of ['META_GRAPH_URL', 'META_APP_SECRET', 'META_VERIFY_TOKEN', 'META_PAGE_TOKEN', 'META_CAPTURE_KEY']) {
+          delete process.env[k];
+        }
+      });
+
+      const hook = (leadgenId: string, secret = APP_SECRET) => {
+        const body = JSON.stringify({
+          object: 'page',
+          entry: [{ id: 'P1', changes: [{ field: 'leadgen', value: { leadgen_id: leadgenId, page_id: 'P1' } }] }],
+        });
+        const sig = `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
+        return fetch(`${base}/api/capture/v1/meta`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig },
+          body,
+        });
+      };
+
+      async function waitFor<T>(fn: () => Promise<T>, ok: (v: T) => boolean): Promise<T> {
+        for (let i = 0; i < 50; i++) {
+          const v = await fn();
+          if (ok(v)) return v;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        return fn();
+      }
+
+      it('answers the subscribe handshake only with the right token', async () => {
+        const ok = await fetch(`${base}/api/capture/v1/meta?hub.mode=subscribe&hub.verify_token=verify-me&hub.challenge=12345`);
+        expect(ok.status).toBe(200);
+        expect(await ok.text()).toBe('12345');
+        const bad = await fetch(`${base}/api/capture/v1/meta?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=1`);
+        expect(bad.status).toBe(403);
+      });
+
+      it('refuses a webhook with a bad signature', async () => {
+        const res = await hook('L-0', 'not-the-secret');
+        expect(res.status).toBe(401);
+        expect((await deliveries())[0]).toMatchObject({ outcome: 'rejected_auth' });
+      });
+
+      it('fetches the lead, stores it once as a Meta Ads enquiry', async () => {
+        const { plaintext } = await makeKey({ kind: 'secret', allowedOrigins: [] });
+        process.env.META_CAPTURE_KEY = plaintext;
+        expect((await hook('L-1')).status).toBe(200);
+        const rows = await waitFor(() => stored('9876500021'), (r) => r.length > 0);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].source).toBe('ads');
+        expect(rows[0].data).toMatchObject({ website_form: 'meta_form', ad_click: 'meta', utm_campaign: 'meta-C9' });
+        expect(String(rows[0].data.notes)).toContain('what do you need?: Restaurant POS');
+
+        // Meta resends the same leadgen_id: logged as a repeat, no second record.
+        expect((await hook('L-1')).status).toBe(200);
+        await waitFor(deliveries, (d) => d.some((x) => x.outcome === 'duplicate'));
+        expect(await stored('9876500021')).toHaveLength(1);
+      });
+
+      it('logs a lead it could not fetch, with the reason', async () => {
+        const { plaintext } = await makeKey({ kind: 'secret', allowedOrigins: [] });
+        process.env.META_CAPTURE_KEY = plaintext;
+        process.env.META_PAGE_TOKEN = 'expired';
+        try {
+          expect((await hook('L-2')).status).toBe(200);
+          const log = await waitFor(deliveries, (d) => d.some((x) => x.httpStatus === 502));
+          expect(log.find((x) => x.httpStatus === 502)?.error).toMatch(/Invalid OAuth access token/);
+          expect(await leadCount()).toBe(0);
+        } finally {
+          process.env.META_PAGE_TOKEN = 'page-token';
+        }
+      });
     });
   });
 

@@ -111,7 +111,7 @@ run('crud against a real database', () => {
 
   it('rejects an undeclared field rather than dropping it', async () => {
     await expect(
-      crud.create(config(), asActor(admin), lead({ utm_source: 'google' })),
+      crud.create(config(), asActor(admin), lead({ favourite_colour: 'blue' })),
     ).rejects.toMatchObject({ status: 422 });
   });
 
@@ -121,6 +121,7 @@ run('crud against a real database', () => {
     const created = await crud.create(config(), asActor(admin), lead());
     const moved = await crud.update(config(), asActor(admin), created.id, {
       status: 'contacted',
+      next_follow_up: '2026-12-10',
     });
     expect(moved.status).toBe('contacted');
   });
@@ -198,9 +199,10 @@ run('crud against a real database', () => {
     ).rejects.toBeInstanceOf(ForbiddenError);
   });
 
-  it('a calculated field submitted by a client is ignored, not stored', async () => {
-    const created = await crud.create(config(), asActor(admin), lead());
-    expect(created.data.lead_score).toBeUndefined();
+  it('a calculated field submitted by a client is ignored; the server works it out', async () => {
+    const created = await crud.create(config(), asActor(admin), { ...lead(), lead_score: 999 });
+    expect(created.data.lead_score).not.toBe(999);
+    expect(typeof created.data.lead_score).toBe('number');
   });
 
   // --- soft delete ---------------------------------------------------------
@@ -243,7 +245,7 @@ run('crud against a real database', () => {
 
   it('writes an audit row for create, update and delete', async () => {
     const created = await crud.create(config(), asActor(admin), lead());
-    await crud.update(config(), asActor(admin), created.id, { status: 'contacted' });
+    await crud.update(config(), asActor(admin), created.id, { status: 'contacted', next_follow_up: '2026-12-10' });
     await crud.remove(config(), asActor(admin), created.id);
 
     const audit = await query<{ action: string }>(

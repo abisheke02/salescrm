@@ -26,7 +26,7 @@
  */
 
 import express, { Router, type Request, type Response, type NextFunction } from 'express';
-import { getEntity } from '../config/index.js';
+import { activeEntities } from '../config/index.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
 import { createFromPublic } from '../services/crud.js';
 
@@ -48,8 +48,11 @@ export function resetPublicFormLimits(): void {
 publicFormsRouter.use(express.json({ limit: '16kb' }));
 
 function formFor(req: Request, res: Response) {
-  const config = getEntity(String(req.params.entity));
-  if (!config?.publicForm?.enabled) {
+  // A hidden entity's form is closed too: its submissions would land in a list
+  // nobody sees.
+  const config = activeEntities().find((c) => c.key === String(req.params.entity));
+  // hosted: false = API-only (a website key), no page and no anonymous submit.
+  if (!config?.publicForm?.enabled || config.publicForm.hosted === false) {
     res.status(404).json({ message: 'No public form for this entity' });
     return undefined;
   }

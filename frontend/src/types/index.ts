@@ -23,7 +23,9 @@ export type FieldType =
   | 'boolean'
   | 'phone'
   | 'email'
-  | 'user';
+  | 'user'
+  | 'lookup'
+  | 'currency';
 
 export interface FieldValidation {
   minLength?: number;
@@ -53,6 +55,22 @@ export interface FieldConfig {
   whatsappIdentity?: boolean;
   /** Cross-field rule: this field must be >= the named field. */
   mustBeGreaterThanOrEqual?: string;
+  /** For lookup fields: the entity whose records this field links to. */
+  lookupEntity?: string;
+  lookupDisplayField?: string;
+  /** Linked dropdown: allowed options depend on another select's value. */
+  optionsBy?: { field: string; options: Record<string, string[]> };
+  /** Offered as a list filter and as a breakdown in Reports. */
+  filterable?: boolean;
+  /** Filled by the server when left empty on create, e.g. INV-2026-0001. */
+  autoNumber?: { prefix: string };
+  /** A checkbox drawn beside another field, e.g. "18% GST" beside the GST amount. */
+  besideField?: string;
+  /**
+   * Required only while another field holds one of these values, e.g. a
+   * follow-up date while the enquiry is open, a reason once it is lost.
+   */
+  requiredWhen?: { field: string; in: string[] };
 }
 
 export interface PipelineStage {
@@ -91,8 +109,13 @@ export interface PipelineConfig {
 export interface PublicFormConfig {
   enabled: boolean;
   writableFields: string[];
+  /** Accepted only through a website API key, never on the hosted form. */
+  apiFields?: string[];
+  /** false = API-only, no hosted form page. */
+  hosted?: boolean;
   onSubmit: {
     setSource?: string;
+    paidSource?: string;
     setStatus?: string;
     route?: boolean;
     rateLimitPerMinute?: number;
@@ -200,6 +223,91 @@ export interface EntityConfig {
   whatsapp?: WhatsAppConfig;
   /** Optional extra views. A calendar needs a date field to place records by. */
   views?: { calendar?: { dateField: string; timeField?: string } };
+  /** Present when records can be converted (lead → account + contact + deal). */
+  convert?: { label?: string; fromStatus?: string[]; setStatus: string };
+  notes?: { enabled: boolean; autoStatus?: unknown };
+  /** Stat cards; the numbers come from GET /:entity/reports/kpis. */
+  kpis?: { label: string }[];
+  /** Charts under the stat cards on the list page. */
+  charts?: ChartConfig[];
+}
+
+/** One list chart: see backend config/types.ts ChartConfig. */
+export interface ChartConfig {
+  kind?: 'share' | 'stageValue' | 'upcoming' | 'monthly' | 'valueBy' | 'compare';
+  compareField?: string;
+  status?: string[];
+  field: string;
+  title: string;
+  stage?: 'lost';
+  dateField?: string;
+  months?: number;
+  groupBy?: string;
+  limit?: number;
+}
+
+/** One bar of a stageValue / upcoming chart. key: a stage, yyyy-mm, or "past". */
+export interface SeriesPoint {
+  key: string;
+  label: string;
+  value: number;
+  /** compare charts: the second field (e.g. collected). */
+  value2?: number;
+  count: number;
+}
+
+/** GET /dashboard/charts - each chart present only when configured and readable. */
+export interface DashboardCharts {
+  funnel?: { title: string; steps: { label: string; entity: string; value: number }[] };
+  trend?: { title: string; entity: string; months: { month: string; value: number; count: number }[] };
+  ageing?: { title: string; entity: string; buckets: { label: string; amount: number; count: number }[] };
+}
+
+/** One stat card, worked out by the server. */
+export interface KpiValue {
+  label: string;
+  value: number;
+  format: 'number' | 'currency' | 'percent';
+  hint?: string;
+  icon?: string;
+  tone?: string;
+  /** Six weekly values, oldest first, the last ending today. */
+  spark?: number[];
+  /** Position in the entity's kpis: its records open with `?kpi=<index>`. */
+  index?: number;
+}
+
+/** A linked record's name, resolved by the server for each lookup field. */
+export interface LinkRef {
+  id: string;
+  entity: string;
+  name: string;
+}
+
+export type NoteKind = 'call' | 'meeting' | 'email' | 'note';
+
+export interface Note {
+  id: string;
+  kind: NoteKind;
+  done_on: string;
+  body: string;
+  next_follow_up: string | null;
+  author_name: string;
+  created_at: string;
+}
+
+/** Records of another entity that link to this one (an account's contacts). */
+export interface RelatedGroup {
+  entity: string;
+  label: string;
+  field: string;
+  fieldLabel: string;
+  total: number;
+  rows: CrmRecord[];
+}
+
+export interface ConvertResult {
+  created: { entity: string; label: string; id: string; name: string }[];
 }
 
 /** The reduced schema served to unauthenticated public forms. */
@@ -226,11 +334,15 @@ export interface CrmRecord {
   data: RecordPayload;
   created_at: string;
   updated_at: string;
+  /** Lookup field name → the linked record's name. Missing if the user cannot see it. */
+  links?: Record<string, LinkRef>;
 }
 
 export interface ListQuery {
   search?: string;
   status?: string;
+  /** Tabs above a list: open, won (e.g. Converted) or lost. */
+  stageGroup?: 'open' | 'won' | 'lost';
   source?: string;
   owner_id?: string;
   sortField?: string;
@@ -241,6 +353,21 @@ export interface ListQuery {
   dateField?: string;
   from?: string;
   to?: string;
+  /** Lookup filters: `{account: id}` lists the records linked to that account. */
+  links?: Record<string, string>;
+  /** Dropdown filters on `filterable` fields: `{offering: 'Billing CRM'}`. */
+  fields?: Record<string, string>;
+  /** The records stat card `kpis[kpi]` counts (a click on a card). */
+  kpi?: number;
+}
+
+/** Open / won / lost for one option of a dropdown (one product, one industry). */
+export interface BreakdownRow {
+  value: string;
+  total: number;
+  open: number;
+  won: number;
+  lost: number;
 }
 
 export interface Paginated<T> {
@@ -270,8 +397,32 @@ export interface AuditEntry {
   id: string;
   at: string;
   actor: string;
-  action: 'create' | 'update' | 'delete' | 'login' | 'stage_change';
+  action: string;
   entityKey: string;
   recordId?: string;
   summary: string;
+}
+
+/** GET /api/admin/capture/connections: what came in from where, and the HQ link. */
+export interface SourceStat {
+  source: 'website' | 'google' | 'meta' | 'test';
+  targetEntity: string;
+  accepted: number;
+  repeats: number;
+  refused: number;
+  lastAcceptedAt: string | null;
+  lastRefusal: { at: string; error: string } | null;
+}
+
+export interface Connections {
+  sources: SourceStat[];
+  hq: {
+    enabled: boolean;
+    sent: number;
+    waiting: number;
+    failed: number;
+    lastSentAt?: string;
+    problems: { recordId: string; dealName: string; error: string; nextTryAt: string | null }[];
+  };
+  meta: { appSecret: boolean; verifyToken: boolean; pageToken: boolean; captureKey: boolean };
 }

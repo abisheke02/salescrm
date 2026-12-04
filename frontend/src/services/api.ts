@@ -19,6 +19,7 @@ import { mockServer, flatten, setActor } from '../mocks/server';
 import { request, toRecord, type ServerRecord } from './http';
 import * as realSession from './session';
 import type {
+  Connections,
   ApiError,
   AuditEntry,
   ApiKey,
@@ -37,8 +38,15 @@ import type {
   AvailableFormField,
   Connection,
   Delivery,
+  BreakdownRow,
+  DashboardCharts,
+  KpiValue,
+  SeriesPoint,
   CrmRecord,
+  ConvertResult,
   DashboardData,
+  Note,
+  RelatedGroup,
   FollowUp,
   ManagedUser,
   EntityConfig,
@@ -149,6 +157,8 @@ export const api = {
       query: {
         search: query.search,
         status: query.status,
+        stage_group: query.stageGroup,
+        kpi: query.kpi,
         source: query.source,
         owner_id: query.owner_id,
         sort: query.sortField,
@@ -158,9 +168,71 @@ export const api = {
         to: query.to,
         page: query.page,
         pageSize: query.pageSize,
+        ...Object.fromEntries(
+          Object.entries(query.links ?? {}).map(([field, id]) => [`link.${field}`, id]),
+        ),
+        ...Object.fromEntries(
+          Object.entries(query.fields ?? {}).map(([field, value]) => [`f.${field}`, value]),
+        ),
       },
     });
     return { ...page, rows: page.rows.map(toRecord) };
+  },
+
+  /** Dashboard charts (dashboard.yaml): funnel, monthly trend, payments by age. */
+  dashboardCharts(): Promise<DashboardCharts> {
+    return request<DashboardCharts>('/dashboard/charts');
+  },
+
+  /** The entity's stat cards (its `kpis` config), worked out on the server. */
+  kpis(entityKey: string): Promise<KpiValue[]> {
+    return request<KpiValue[]>(`/${entityKey}/reports/kpis`);
+  },
+
+  /** The numbers for list chart `charts[index]` (kinds stageValue / upcoming). */
+  chartSeries(entityKey: string, index: number): Promise<SeriesPoint[]> {
+    return request<SeriesPoint[]>(`/${entityKey}/reports/chart/${index}`);
+  },
+
+  /** Counts per option of one filterable dropdown, aggregated on the server. */
+  breakdown(
+    entityKey: string,
+    field: string,
+    filters: { fields?: Record<string, string>; from?: string; to?: string } = {},
+  ): Promise<BreakdownRow[]> {
+    return request<BreakdownRow[]>(`/${entityKey}/reports/breakdown`, {
+      query: {
+        field,
+        from: filters.from,
+        to: filters.to,
+        ...Object.fromEntries(
+          Object.entries(filters.fields ?? {}).map(([f, v]) => [`f.${f}`, v]),
+        ),
+      },
+    });
+  },
+
+  listNotes(entityKey: string, id: string): Promise<Note[]> {
+    return request<Note[]>(`/${entityKey}/${id}/notes`);
+  },
+
+  addNote(
+    entityKey: string,
+    id: string,
+    note: { kind: string; done_on: string; body: string; next_follow_up?: string },
+  ): Promise<Note> {
+    return request<Note>(`/${entityKey}/${id}/notes`, { method: 'POST', body: note });
+  },
+
+  async related(entityKey: string, id: string): Promise<RelatedGroup[]> {
+    const groups = await request<(Omit<RelatedGroup, 'rows'> & { rows: ServerRecord[] })[]>(
+      `/${entityKey}/${id}/related`,
+    );
+    return groups.map((g) => ({ ...g, rows: g.rows.map(toRecord) }));
+  },
+
+  convert(entityKey: string, id: string): Promise<ConvertResult> {
+    return request<ConvertResult>(`/${entityKey}/${id}/convert`, { method: 'POST' });
   },
 
   async get(entityKey: string, id: string): Promise<CrmRecord> {
@@ -230,10 +302,15 @@ export const api = {
       query: {
         search: query.search,
         status: query.status,
+        stage_group: query.stageGroup,
+        kpi: query.kpi,
         source: query.source,
         owner_id: query.owner_id,
         sort: query.sortField,
         direction: query.sortDirection,
+        ...Object.fromEntries(
+          Object.entries(query.fields ?? {}).map(([f, v]) => [`f.${f}`, v]),
+        ),
       },
     });
     return result.csv;
@@ -377,7 +454,8 @@ export const api = {
     const entities = await request<EntityConfig[]>('/entities');
     const config = entities.find((e) => e.key === entityKey);
     if (!config) throw { status: 404, message: `Unknown entity "${entityKey}"` } as ApiError;
-    const writable = new Set(config.publicForm?.writableFields ?? []);
+    // A key may also send the API-only fields (campaign tags, form name...).
+    const writable = new Set([...(config.publicForm?.writableFields ?? []), ...(config.publicForm?.apiFields ?? [])]);
     return config.fields.map((field) => ({
       name: field.name,
       label: field.label,
@@ -389,6 +467,21 @@ export const api = {
           ? 'Set by the CRM on every submission and can never be sent from outside'
           : 'Not accepted from outside for this entity',
     }));
+  },
+
+  // --- connections: website, ads, HQ ----------------------------------------
+
+  connections(): Promise<Connections> {
+    return request<Connections>('/admin/capture/connections');
+  },
+
+  /** Queue every deal for HQ again (first connection, or after fixing the key). */
+  sendAllDealsToHq(): Promise<{ queued: number }> {
+    return request('/admin/capture/connections/hq/send-all', { method: 'POST', body: {} });
+  },
+
+  retryDealToHq(recordId: string): Promise<{ ok: true }> {
+    return request(`/admin/capture/connections/hq/${recordId}/retry`, { method: 'POST', body: {} });
   },
 
   // --- native forms --------------------------------------------------------

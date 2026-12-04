@@ -22,6 +22,18 @@ fields:
     showInList: true
     pipelineStage: true
 
+  # Inherited rules re-pointed at this pipeline's own stages: a follow-up date
+  # while the enquiry is open, a reason once it is closed without a sale.
+  - name: next_follow_up
+    label: Next follow-up
+    type: date
+    requiredWhen: { field: status, in: [contacted, quoted] }
+
+  - name: lost_reason
+    label: Cancelled reason
+    type: select
+    requiredWhen: { field: status, in: [cancelled] }
+
   - name: enquiry_type
     label: Enquiry type
     type: select

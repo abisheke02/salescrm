@@ -25,7 +25,20 @@ groups:
   - label: Sales
     items:
       - type: entities
-        except: [appointment, staff, department]
+        only: [general-lead, gym-lead, restaurant-lead, real-estate-lead, account, contact, opportunity]
+
+  # Everything that arrived from the website, ads and lead forms, waiting to be
+  # picked up. The queue page is the inbox; applications are a copy (hiring runs in HQ).
+  - label: Website
+    items:
+      - { type: link, label: Website leads, path: /website-leads, roles: [admin, manager, agent] }
+      - type: entities
+        only: [job-application]
+
+  - label: Orders & billing
+    items:
+      - type: entities
+        only: [order, invoice]
 
   - label: Scheduling
     items:
@@ -34,8 +47,13 @@ groups:
 
   - label: Marketing
     items:
-      - { type: link, label: Forms,      path: /forms,      roles: [admin, manager] }
-      - { type: link, label: Broadcasts, path: /broadcasts, roles: [admin, manager] }
+      - type: entities
+        only: [campaign]
+      # Forms, Broadcasts and Integrations are hidden until they have a backend:
+      # their screens still run on in-browser sample data, so nothing built or
+      # sent there is saved. Uncomment a line to show it again.
+      # - { type: link, label: Forms,      path: /forms,      roles: [admin, manager] }
+      # - { type: link, label: Broadcasts, path: /broadcasts, roles: [admin, manager] }
       - type: publicForms
 
   - label: Performance
@@ -45,5 +63,7 @@ groups:
   - label: Settings
     items:
       - { type: link, label: Users,        path: /user-management, roles: [admin] }
-      - { type: link, label: Integrations, path: /integrations, roles: [admin] }
+      # - { type: link, label: Integrations, path: /integrations, roles: [admin] }
+      - { type: link, label: Website API, path: /integrations/website, roles: [admin] }
+      - { type: link, label: Connections, path: /connections, roles: [admin] }
       - { type: link, label: Admin,        path: /admin,        roles: [admin] }

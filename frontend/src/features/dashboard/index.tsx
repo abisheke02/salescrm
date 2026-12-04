@@ -1,101 +1,82 @@
 /**
  * features/dashboard/ - The landing page.
  *
- * Numbers come from GET /dashboard, aggregated server-side in the caller's row
- * scope: an agent sees their own leads, a manager sees the team's.
+ * One section per list the user can open, in sidebar order, each with that
+ * list's stat cards (its `kpis` config) and a link to the list. The numbers are
+ * worked out on the server in the user's row scope: an agent sees their own
+ * records, a manager the team's. A list with no stat cards is left out.
  */
 
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, errorMessage } from '../../services/api';
-import type { DashboardData } from '../../types';
+import { Icon } from '../../components/Icon';
+import { KpiCards } from '../../components/KpiCards';
+import { DashboardChartsPanel } from './Charts';
+import { TopbarTitle } from '../../components/TopbarTitle';
+import { api, errorMessage, session } from '../../services/api';
+import type { EntityConfig } from '../../types';
+
+function greeting(): string {
+  const h = new Date().getHours();
+  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+}
 
 export default function DashboardPage() {
-  const [data, setData] = useState<DashboardData | null>(null);
+  const [sections, setSections] = useState<EntityConfig[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api
-      .getDashboard()
-      .then(setData)
+    Promise.all([api.listEntities(), api.getNavigation()])
+      .then(([entities, nav]) => {
+        // Sidebar order: the order the business works in (enquiry → deal → order → invoice).
+        const order = nav.flatMap((g) => g.links.map((l) => l.path.replace(/^\//, '')));
+        const rank = (key: string) => {
+          const i = order.indexOf(key);
+          return i === -1 ? order.length : i;
+        };
+        setSections(
+          entities
+            .filter((e) => (e.kpis?.length ?? 0) > 0)
+            .sort((a, b) => rank(a.key) - rank(b.key)),
+        );
+      })
       .catch((err) => setError(errorMessage(err)));
   }, []);
 
-  const t = data?.totals;
-  const closed = t ? t.won + t.lost : 0;
-  const winRate = closed > 0 && t ? Math.round((t.won / closed) * 100) : 0;
+  const name = session.getActor().name;
 
   return (
     <div className="content">
-      <div className="page-head">
-        <div>
-          <h1>Dashboard</h1>
-          <p>Where the pipeline stands today, within the records you can see.</p>
-        </div>
-      </div>
+      <TopbarTitle
+        title="Dashboard"
+        subtitle={`${greeting()}${name ? `, ${name}` : ''}. Where things stand today, within the records you can see.`}
+      />
 
       {error && <div className="banner error">{error}</div>}
 
-      <div className="stat-row">
-        <Stat n={t?.open} label="Open" />
-        <Stat n={t?.dueToday} label="Follow-ups due today" />
-        <Stat n={t?.overdue} label="Overdue follow-ups" warn={!!t && t.overdue > 0} />
-        <Stat n={t?.newThisWeek} label="New this week" />
-        <Stat n={t?.won} label="Won" />
-        <Stat n={t ? `${winRate}%` : undefined} label="Win rate (won / closed)" />
+      {sections && sections.length === 0 && <div className="empty">Nothing to show for this role.</div>}
+
+      {/* One compact row per entity, so every row fits on one screen. A card
+          opens the records it counts. */}
+      <div className="dash-rows">
+        {sections?.map((config) => (
+          <section className="dash-row" key={config.key}>
+            <div className="dash-row-head">
+              <h2>
+                <span className="muted-icon">
+                  <Icon name="chart-bar" size={15} />
+                </span>
+                {config.labelPlural}
+              </h2>
+              <Link to={`/${config.key}`}>Open →</Link>
+            </div>
+            <KpiCards entity={config.key} compact />
+          </section>
+        ))}
       </div>
 
-      <div className="card card-pad">
-        <h3 style={{ fontSize: 13, margin: '0 0 12px' }}>By lead type</h3>
-        {data && data.entities.length === 0 && (
-          <div className="muted" style={{ fontSize: 12.5 }}>
-            Nothing readable by this role.
-          </div>
-        )}
-        {data && data.entities.length > 0 && (
-          <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Type</th>
-                <th>Open</th>
-                <th>Due today</th>
-                <th>Overdue</th>
-                <th>New this week</th>
-                <th>Won</th>
-                <th>Lost</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.entities.map((e) => (
-                <tr key={e.key}>
-                  <td>
-                    <Link to={`/${e.key}`}>{e.label}</Link>
-                  </td>
-                  <td>{e.open}</td>
-                  <td>{e.dueToday}</td>
-                  <td>{e.overdue}</td>
-                  <td>{e.newThisWeek}</td>
-                  <td>{e.won}</td>
-                  <td>{e.lost}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function Stat({ n, label, warn }: { n: number | string | undefined; label: string; warn?: boolean }) {
-  return (
-    <div className="stat">
-      <div className="n" style={warn ? { color: 'var(--danger)' } : undefined}>
-        {n ?? '-'}
-      </div>
-      <div className="k">{label}</div>
+      {/* Charts after the stat-card rows: the numbers first, then the picture. */}
+      <DashboardChartsPanel />
     </div>
   );
 }

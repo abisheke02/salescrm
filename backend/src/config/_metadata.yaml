@@ -38,3 +38,18 @@ notes: |
   Deliberately NOT here (see docs/SESSION_HANDOFF.md): billing/invoicing,
   HR/people entities, subscription management. Those belong to other products;
   pulling them in would turn a focused CRM into an ERP nobody asked for.
+
+# Entities this deployment does not use. Hidden from the sidebar, dashboard,
+# follow-ups, Reports and public forms; their data stays. They stay loaded as
+# templates for client deployments; remove a key to show it again.
+#   - Lead types: Visionnex takes every enquiry through ONE form and filters by
+#     industry and product.
+#   - Scheduling (appointments, staff, departments): for clinics and salons that
+#     book time slots; Visionnex logs meetings as notes on the enquiry.
+hiddenEntities:
+  - gym-lead
+  - restaurant-lead
+  - real-estate-lead
+  - appointment
+  - staff
+  - department

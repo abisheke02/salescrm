@@ -10,6 +10,7 @@
  * user's RBAC scope should never have returned.
  */
 
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { humanize } from '../DynamicForm';
@@ -18,6 +19,7 @@ import type {
   CrmRecord,
   EntityConfig,
   FieldConfig,
+  LinkRef,
   ListQuery,
   PipelineStage,
   User,
@@ -62,13 +64,39 @@ export function displayValue(
   field: FieldConfig,
   value: unknown,
   users: User[],
+  links?: Record<string, LinkRef>,
 ): string {
   if (value === undefined || value === null || value === '') return '—';
   if (field.type === 'boolean') return value ? 'Yes' : 'No';
   if (field.type === 'user') return ownerName(users, String(value));
   if (field.type === 'select') return humanize(String(value));
   if (field.type === 'number') return Number(value).toLocaleString('en-IN');
+  if (field.type === 'currency') {
+    const amount =
+      typeof value === 'object' && value !== null && 'amount' in value
+        ? Number((value as { amount: unknown }).amount)
+        : Number(value);
+    return Number.isNaN(amount) ? String(value) : amount.toLocaleString('en-IN');
+  }
+  // A link the user may not open has no name: say so rather than show an id.
+  if (field.type === 'lookup') return links?.[field.name]?.name ?? 'Restricted';
   return String(value);
+}
+
+/** A value cell: linked records become links to their own page. */
+export function ValueCell({
+  field,
+  record,
+  users,
+}: {
+  field: FieldConfig;
+  record: CrmRecord;
+  users: User[];
+}) {
+  const value = flatten(record)[field.name];
+  const link = field.type === 'lookup' ? record.links?.[field.name] : undefined;
+  if (link) return <Link to={`/${link.entity}/${link.id}`}>{link.name}</Link>;
+  return <>{displayValue(field, value, users, record.links)}</>;
 }
 
 // --- list ------------------------------------------------------------------
@@ -79,10 +107,12 @@ interface ListProps {
   users: User[];
   query: ListQuery;
   onSort: (field: string) => void;
+  /** The user's chosen columns (ColumnPicker); defaults to the config's showInList. */
+  columns?: FieldConfig[];
 }
 
-export function ListView({ config, rows, users, query, onSort }: ListProps) {
-  const columns = config.fields.filter((f) => f.showInList);
+export function ListView({ config, rows, users, query, onSort, columns: chosen }: ListProps) {
+  const columns = chosen ?? config.fields.filter((f) => f.showInList);
   // An eight-column table is unusable on a phone, and agents work from phones.
   const narrow = useMediaQuery('(max-width: 760px)');
 
@@ -94,9 +124,16 @@ export function ListView({ config, rows, users, query, onSort }: ListProps) {
     return (
       <div className="card-list">
         {rows.map((record) => {
-          const flat = flatten(record);
           const stageField = columns.find((f) => f.pipelineStage);
-          const rest = columns.filter((f, i) => i !== 0 && !f.pipelineStage).slice(0, 3);
+          // Up to three more fields, skipping empty ones: a row of "—" is just space.
+          const values = flatten(record);
+          const rest = columns
+            .filter((f, i) => i !== 0 && !f.pipelineStage)
+            .filter((f) => {
+              const v = f.type === 'lookup' ? record.links?.[f.name]?.name : values[f.name];
+              return v !== undefined && v !== null && v !== '';
+            })
+            .slice(0, 3);
 
           return (
             <div className="record-card" key={record.id}>
@@ -106,14 +143,16 @@ export function ListView({ config, rows, users, query, onSort }: ListProps) {
                 </Link>
                 {stageField && <StageBadge config={config} value={record.status} />}
               </div>
-              <dl className="record-card-fields">
+              {rest.length > 0 && <dl className="record-card-fields">
                 {rest.map((field) => (
                   <div key={field.name}>
                     <dt>{field.label}</dt>
-                    <dd>{displayValue(field, flat[field.name], users)}</dd>
+                    <dd>
+                      <ValueCell field={field} record={record} users={users} />
+                    </dd>
                   </div>
                 ))}
-              </dl>
+              </dl>}
             </div>
           );
         })}
@@ -123,7 +162,7 @@ export function ListView({ config, rows, users, query, onSort }: ListProps) {
 
   return (
     <div className="table-wrap">
-      <table>
+      <table className="list-table">
         <thead>
           <tr>
             {columns.map((field) => (
@@ -149,12 +188,12 @@ export function ListView({ config, rows, users, query, onSort }: ListProps) {
                     <td key={field.name}>
                       {index === 0 ? (
                         <Link to={`/${config.key}/${record.id}`}>
-                          {displayValue(field, value, users)}
+                          {displayValue(field, value, users, record.links)}
                         </Link>
                       ) : field.pipelineStage ? (
                         <StageBadge config={config} value={String(value)} />
                       ) : (
-                        displayValue(field, value, users)
+                        <ValueCell field={field} record={record} users={users} />
                       )}
                     </td>
                   );
@@ -276,11 +315,11 @@ export function DetailView({
         {config.fields.map((field) => (
           <div className="field-row" key={field.name}>
             <dt>{field.label}</dt>
-            <dd className={flat[field.name] ? '' : 'empty'}>
+            <dd className={flat[field.name] ? '' : 'is-empty'}>
               {field.pipelineStage ? (
                 <StageBadge config={config} value={String(flat[field.name])} />
               ) : (
-                displayValue(field, flat[field.name], users)
+                <ValueCell field={field} record={record} users={users} />
               )}
             </dd>
           </div>
@@ -318,54 +357,129 @@ interface FiltersProps {
 
 export function Filters({ config, users, query, onChange }: FiltersProps) {
   const sourceField = config.fields.find((f) => f.name === 'source');
+  const ownerField = config.fields.find((f) => f.name === 'owner_id');
+  const current = query.fields ?? {};
+  const hasAny =
+    !!query.search || !!query.status || !!query.source || !!query.owner_id || Object.keys(current).length > 0;
+  // Phones show only Search until "Filters" is tapped (CSS hides the rest).
+  const [more, setMore] = useState(false);
+  const activeCount =
+    [query.status, query.source, query.owner_id].filter(Boolean).length + Object.keys(current).length;
 
   return (
-    <>
-      <input
-        type="text"
-        placeholder="Search name, phone, email…"
-        value={query.search ?? ''}
-        onChange={(e) => onChange({ search: e.target.value, page: 1 })}
-      />
-
-      <select
-        value={query.status ?? ''}
-        onChange={(e) => onChange({ status: e.target.value || undefined, page: 1 })}
+    <div className={`filter-panel${more ? ' show-more' : ''}`}>
+      <label className="filter-field wide">
+        <span>Search</span>
+        <input
+          type="text"
+          placeholder="Name, phone, email…"
+          value={query.search ?? ''}
+          onChange={(e) => onChange({ search: e.target.value, page: 1 })}
+        />
+      </label>
+      <button
+        type="button"
+        className="btn filter-more-toggle"
+        aria-expanded={more}
+        onClick={() => setMore((m) => !m)}
       >
-        <option value="">All stages</option>
-        {config.pipeline.stages.map((stage) => (
-          <option key={stage.value} value={stage.value}>
-            {stage.label}
-          </option>
-        ))}
-      </select>
+        Filters{activeCount ? ` (${activeCount})` : ''} {more ? '▴' : '▾'}
+      </button>
 
-      {sourceField?.options && (
+      <label className="filter-field">
+        <span>Stage</span>
         <select
-          value={query.source ?? ''}
-          onChange={(e) => onChange({ source: e.target.value || undefined, page: 1 })}
+          value={query.status ?? ''}
+          onChange={(e) => onChange({ status: e.target.value || undefined, page: 1 })}
         >
-          <option value="">All sources</option>
-          {sourceField.options.map((option) => (
-            <option key={option} value={option}>
-              {humanize(option)}
+          <option value="">All</option>
+          {config.pipeline.stages.map((stage) => (
+            <option key={stage.value} value={stage.value}>
+              {stage.label}
             </option>
           ))}
         </select>
+      </label>
+
+      {sourceField?.options && (
+        <label className="filter-field">
+          <span>{sourceField.label}</span>
+          <select
+            value={query.source ?? ''}
+            onChange={(e) => onChange({ source: e.target.value || undefined, page: 1 })}
+          >
+            <option value="">All</option>
+            {sourceField.options.map((option) => (
+              <option key={option} value={option}>
+                {humanize(option)}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
 
-      <select
-        value={query.owner_id ?? ''}
-        onChange={(e) => onChange({ owner_id: e.target.value || undefined, page: 1 })}
-      >
-        <option value="">All owners</option>
-        <option value="unassigned">Unassigned</option>
-        {users.map((user) => (
-          <option key={user.id} value={user.id}>
-            {user.name}
-          </option>
-        ))}
-      </select>
-    </>
+      {config.fields
+        .filter((f) => f.filterable && f.type === 'select' && f.name !== 'status' && f.name !== 'source')
+        .map((field) => {
+          const parent = field.optionsBy ? current[field.optionsBy.field] : undefined;
+          const options = field.optionsBy && parent ? (field.optionsBy.options[parent] ?? []) : (field.options ?? []);
+          return (
+            <label className="filter-field" key={field.name}>
+              <span>{field.label}</span>
+              <select
+                value={current[field.name] ?? ''}
+                onChange={(e) => {
+                  const next = { ...current };
+                  if (e.target.value) next[field.name] = e.target.value;
+                  else delete next[field.name];
+                  // Changing a type clears a "which one" that no longer belongs to it.
+                  for (const child of config.fields) {
+                    const by = child.optionsBy;
+                    if (by?.field !== field.name || !next[child.name]) continue;
+                    const allowed = e.target.value ? by.options[e.target.value] : undefined;
+                    if (allowed && !allowed.includes(next[child.name])) delete next[child.name];
+                  }
+                  onChange({ fields: next, page: 1 });
+                }}
+              >
+                <option value="">All</option>
+                {options.map((option) => (
+                  <option key={option} value={option}>
+                    {humanize(option)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          );
+        })}
+
+      <label className="filter-field">
+        <span>{ownerField?.label ?? 'Owner'}</span>
+        <select
+          value={query.owner_id ?? ''}
+          onChange={(e) => onChange({ owner_id: e.target.value || undefined, page: 1 })}
+        >
+          <option value="">Anyone</option>
+          <option value="unassigned">Unassigned</option>
+          {users.map((user) => (
+            <option key={user.id} value={user.id}>
+              {user.name}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      {hasAny && (
+        <button
+          type="button"
+          className="btn btn-sm filter-clear"
+          onClick={() =>
+            onChange({ search: '', status: undefined, source: undefined, owner_id: undefined, fields: undefined, page: 1 })
+          }
+        >
+          Clear filters
+        </button>
+      )}
+    </div>
   );
 }

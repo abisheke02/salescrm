@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyDefaults,
+  isRequired,
   normalize,
   normalizePhone,
   validate,
@@ -198,5 +199,35 @@ describe('applyDefaults', () => {
     const input = { full_name: 'Meera' };
     applyDefaults(withDefaults, input);
     expect(input).toEqual({ full_name: 'Meera' });
+  });
+});
+
+describe('requiredWhen - required only while another field has a value', () => {
+  const when: EntityConfig = {
+    ...config,
+    fields: [
+      { name: 'status', label: 'Status', type: 'select', options: ['new', 'contacted', 'lost'] },
+      {
+        name: 'next_follow_up',
+        label: 'Next follow-up',
+        type: 'date',
+        requiredWhen: { field: 'status', in: ['contacted'] },
+      },
+    ],
+  };
+  const field = when.fields[1];
+
+  it('is not required while the trigger has another value, or none', () => {
+    expect(isRequired(field, { status: 'new' })).toBe(false);
+    expect(isRequired(field, {})).toBe(false);
+    expect(validate(when, { status: 'new' })).toEqual({});
+  });
+
+  it('is required while the trigger has a listed value', () => {
+    expect(isRequired(field, { status: 'contacted' })).toBe(true);
+    expect(validate(when, { status: 'contacted' })).toEqual({
+      next_follow_up: 'Next follow-up is required',
+    });
+    expect(validate(when, { status: 'contacted', next_follow_up: '2026-12-10' })).toEqual({});
   });
 });

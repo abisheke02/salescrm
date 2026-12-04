@@ -115,6 +115,54 @@ export async function listDeliveries(limit = 200): Promise<Delivery[]> {
   return result.rows.map(toDelivery);
 }
 
+export interface SourceStat {
+  source: 'website' | 'google' | 'meta' | 'test';
+  targetEntity: string;
+  accepted: number;
+  repeats: number;
+  refused: number;
+  lastAcceptedAt: string | null;
+  lastRefusal: { at: string; error: string } | null;
+}
+
+const SOURCE_SQL = `CASE origin WHEN 'Google lead form' THEN 'google' WHEN 'Meta lead form' THEN 'meta'
+                    WHEN 'admin test' THEN 'test' ELSE 'website' END`;
+
+/** The last 30 days per source (website, Google, Meta) and form: for the Connections page. */
+export async function sourceStats(): Promise<SourceStat[]> {
+  const rows = await query<{
+    source: SourceStat['source'];
+    target_entity: string | null;
+    accepted: string;
+    repeats: string;
+    refused: string;
+    last_ok: string | null;
+    last_bad_at: string | null;
+    last_bad_error: string | null;
+  }>(
+    `SELECT ${SOURCE_SQL} AS source, target_entity,
+            count(*) FILTER (WHERE outcome = 'accepted')::text AS accepted,
+            count(*) FILTER (WHERE outcome = 'duplicate')::text AS repeats,
+            count(*) FILTER (WHERE outcome NOT IN ('accepted', 'duplicate'))::text AS refused,
+            max(at) FILTER (WHERE outcome = 'accepted')::text AS last_ok,
+            (array_agg(at::text ORDER BY at DESC) FILTER (WHERE outcome NOT IN ('accepted', 'duplicate')))[1] AS last_bad_at,
+            (array_agg(error ORDER BY at DESC) FILTER (WHERE outcome NOT IN ('accepted', 'duplicate')))[1] AS last_bad_error
+       FROM capture_deliveries
+      WHERE at > now() - interval '30 days'
+      GROUP BY 1, 2
+      ORDER BY 1, 2`,
+  );
+  return rows.rows.map((r) => ({
+    source: r.source,
+    targetEntity: r.target_entity ?? '',
+    accepted: Number(r.accepted),
+    repeats: Number(r.repeats),
+    refused: Number(r.refused),
+    lastAcceptedAt: r.last_ok,
+    lastRefusal: r.last_bad_at ? { at: r.last_bad_at, error: r.last_bad_error ?? '' } : null,
+  }));
+}
+
 /** True when this key already delivered a lead under this Idempotency-Key. */
 export async function alreadyDelivered(keyId: string, idempotencyKey: string): Promise<boolean> {
   const result = await query(
@@ -166,6 +214,7 @@ export async function ingest(key: KeyRow, payload: unknown): Promise<IngestResul
       config,
       payload as Record<string, unknown>,
       `website API "${key.label}"`,
+      { api: true },
     );
     // A phone already on file looks exactly like a success to the caller.
     return created

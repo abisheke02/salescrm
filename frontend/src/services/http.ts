@@ -84,6 +84,7 @@ interface ServerRecord {
   data: Record<string, unknown>;
   created_at: string;
   updated_at: string;
+  links?: CrmRecord['links'];
 }
 
 export function toRecord(row: ServerRecord): CrmRecord {
@@ -101,6 +102,7 @@ export function toRecord(row: ServerRecord): CrmRecord {
     data: row.data ?? {},
     created_at: row.created_at,
     updated_at: row.updated_at,
+    links: row.links ?? {},
   };
 }
 

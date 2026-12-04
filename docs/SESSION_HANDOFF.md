@@ -81,7 +81,7 @@ databases), `npm run migrate`, `npm run seed:demo`, `npm test`.
 - Local git identity is `abisheke02`, and the remote URL embeds that username so
   the right cached credential is used. **Do not use the `abishekelumalai`
   account for this project.**
-- **Never commit the parent `salescrm/` folder.** It also contains *Flask
+- **Never commit the parent `salescrm/` folder.** It also contains *the Flask
   Pipeline Manager*, an employer application.
 
 ### What does not exist
@@ -89,8 +89,9 @@ databases), `npm run migrate`, `npm run seed:demo`, `npm test`.
 - Backends for: public forms, lead capture, integrations, broadcasts and their
   send worker, import/export, WhatsApp, Lead Ads, workflows, diagnostics,
   backup, approvals, notifications, scheduler, API keys, field versioning.
-- `leadRouting` and `consent` are implemented and tested but **still called by
-  nothing**. Public forms and lead capture are where they get wired in.
+- `consent` is implemented and tested but only broadcasts read it; nothing
+  writes opt-in at capture yet. (`leadRouting` IS wired: public forms and the
+  website API both route through `crud.createFromPublic` → `routeLead`.)
 - Password reset or user management. A lost password cannot be recovered or
   reset from the product today.
 - Frontend tests and linting.
@@ -99,6 +100,16 @@ databases), `npm run migrate`, `npm run seed:demo`, `npm test`.
 ## In progress
 
 Nothing mid-edit.
+
+**Website / ads / HQ connection (2026-12-04): built, not yet configured.** See
+`docs/CONNECT_PLAN.md` §5. To switch it on: Website API keys (secret: Enquiry with
+signing, Job Application) into the website's `server/.env` (`CRM_*`); an HQ
+integration with "Sync deals" → `HQ_DEALS_URL` / `HQ_API_KEY` here; Google lead form
+webhook → `/api/capture/v1/google-leads`; Meta needs the four `META_*` settings and
+App Review. Check it all on Settings → Connections.
+
+Integration tests share one database: two sessions running vitest at once wipe each
+other's data. Use a separate `TEST_DATABASE_URL` for a parallel run.
 
 ## Known issues
 
@@ -137,6 +148,40 @@ Nothing mid-edit.
 12. **Origin allowlists are not authentication.** A publishable key is contained
     by being create-only on one entity plus the rate limit, not by the origin
     check, since `Origin` is trivially forged outside a browser.
+
+## Parity with a reviewed CRM — 2026-12-03
+
+Goal: everything the reviewed CRM (internal review, kept outside this repo) does, as config-driven
+engine features, so this CRM serves Visionnex's own sales and sells to other
+businesses.
+
+**Done (phase 1):** accounts, contacts, invoices; lookups with scope checks and
+names; related lists; notes log with auto-status; convert; Closed Won → order hook;
+Visionnex dropdowns; users instead of free-text names; edit checks only changed
+fields; date-off-by-one fix. Tests in `tests/integration/relations.test.ts`.
+
+**Done (one intake form):** the vertical lead lists are hidden (`hiddenEntities`);
+Enquiries ask Product / Service, then which one (`optionsBy` linked dropdown);
+`filterable` dropdowns filter lists and feed `/reports/breakdown`, shown in Reports
+as ranked share bars plus a Product vs Service split bar (`features/reports/Breakdown.tsx`).
+The product and service names live in `general-lead.yaml`, `opportunity.yaml` and
+`order.yaml` - keep the three in step. Tests in `tests/integration/offerings.test.ts`.
+
+**Phase 2, not started:**
+1. Reports: orders, calls/meetings/emails by person and month, inside-sales
+   performance, custom report builder, pipeline by owner.
+2. Payments Due page (unpaid invoices past due, per chaser) on the invoice entity.
+3. Data to fix (invalid phone, missing city) and duplicate checks for accounts
+   and open deals.
+4. Help Center and guided first steps.
+5. Sub service filtered by service line (`optionsBy` now exists; needs the lists).
+6. Document upload on records.
+
+## Intake plan — 2026-12-03
+
+`docs/INTAKE_PLAN.md`. **Phase A done** (requiredWhen, follow-up/lost reason/
+referred-by rules, channel list, board prompt). Next: phase B (manual + import
+through the shared check, consent written at capture, repeat-enquiry entry).
 
 ## Next steps (in order)
 
@@ -178,7 +223,7 @@ promised a campaign.
 ## Reference build — D:\vision (VisionNex HQ)
 
 A **running** FastAPI + React config-driven engine, same architecture as this
-plan. A copy also exists at `a local research folder`.
+plan. A copy also exists in a local research folder.
 Read it before designing anything new here; several problems this project has
 not hit yet are already solved there.
 
@@ -190,7 +235,7 @@ Worth re-reading when you get to:
 - `backend/app/api/records.py`, `services/crud.py` — generic CRUD at scale
 
 Treat it as **read-only reference**, the same way it treats `D:\ChaloCRM4Bala`
-and `a separate local copy`. Do not edit it from this project.
+and a separate local copy. Do not edit it from this project.
 
 ## Open questions
 

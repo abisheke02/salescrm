@@ -1,4 +1,4 @@
-# Moving from the Flask CRM (Flask Pipeline Manager) to this CRM
+# Moving from the Flask CRM (the Flask Pipeline Manager) to this CRM
 
 Status: the data copy is built and has been dry-run against a copy of the dev database
 (21 opportunities and 61 orders, all valid once the owners exist). It has **not** been

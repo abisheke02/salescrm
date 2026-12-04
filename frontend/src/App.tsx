@@ -14,12 +14,16 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AppearanceMenu } from './components/AppearanceMenu';
+import { InstallButton } from './components/InstallButton';
 import { api, session } from './services/api';
 import type { NavGroup } from './types';
 
 export default function App() {
   const [groups, setGroups] = useState<NavGroup[]>([]);
+  // Phones: the sidebar is a slide-out menu, closed until the ☰ button opens it.
+  const [navOpen, setNavOpen] = useState(false);
   const location = useLocation();
+  useEffect(() => setNavOpen(false), [location.pathname, location.search]);
   const navigate = useNavigate();
 
   const actor = session.getActor();
@@ -35,8 +39,9 @@ export default function App() {
   }
 
   return (
-    <div className="app">
-      <aside className="sidebar">
+    <div className={`app${navOpen ? ' nav-open' : ''}`}>
+      {navOpen && <div className="nav-backdrop" onClick={() => setNavOpen(false)} aria-hidden="true" />}
+      <aside className="sidebar" id="app-sidebar">
         <div className="brand">
           <strong>VisionNex CRM</strong>
         </div>
@@ -80,12 +85,22 @@ export default function App() {
 
       <div className="main">
         <div className="topbar">
-          <div className="muted" style={{ fontSize: 12.5 }}>
-            {location.pathname}
-          </div>
+          <button
+            type="button"
+            className="btn btn-sm nav-toggle"
+            aria-label={navOpen ? 'Close menu' : 'Open menu'}
+            aria-expanded={navOpen}
+            aria-controls="app-sidebar"
+            onClick={() => setNavOpen((o) => !o)}
+          >
+            ☰
+          </button>
+          {/* A page can put its title here (components/TopbarTitle). */}
+          <div id="topbar-title" className="topbar-title" />
           <div className="who">
+            <InstallButton />
             <AppearanceMenu />
-            <span>
+            <span className="who-name">
               {actor.name} · <strong>{actor.role}</strong>
             </span>
             {actor.role === 'agent' && <span className="chip">sees only their own</span>}

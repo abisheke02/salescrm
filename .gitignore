@@ -56,3 +56,7 @@ backend/dist/
 
 # Local website testing overrides (may hold a key)
 website/config.local.js
+
+# Internal planning notes that name clients or reviewed products: kept on
+# this PC, never pushed (the repo is public).
+docs/INTAKE_PLAN.md

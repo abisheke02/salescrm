@@ -13,6 +13,7 @@ import { useEffect, useState } from 'react';
 import { humanize } from '../../components/DynamicForm';
 import { api, errorMessage } from '../../services/api';
 import type { EntityConfig } from '../../types';
+import { Breakdown } from './Breakdown';
 
 interface StageRow {
   stage: string;
@@ -105,7 +106,7 @@ export default function ReportsPage() {
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+      <div className="report-pair">
         <div className="card card-pad">
           <h3 style={{ fontSize: 13, margin: '0 0 12px' }}>Pipeline by stage</h3>
           {stages.map((row) => (
@@ -138,6 +139,7 @@ export default function ReportsPage() {
           )}
         </div>
       </div>
+      {config && <Breakdown config={config} />}
     </div>
   );
 }

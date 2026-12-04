@@ -16,4 +16,13 @@ export default defineConfig({
       },
     },
   },
+  // `npm run preview -- --host`: the built app (with the installable-app
+  // pieces) on this PC's network address, for trying it on a phone on the
+  // same Wi-Fi. Same /api proxy as development.
+  preview: {
+    port: 4173,
+    proxy: {
+      '/api': { target: 'http://localhost:4000', changeOrigin: true },
+    },
+  },
 });

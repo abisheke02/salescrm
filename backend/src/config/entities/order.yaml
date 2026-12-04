@@ -1,8 +1,8 @@
 # order.yaml - the closed-deal ledger
 #
-# Mirrors the Orders screen of the live Flask Pipeline Manager: one row per order won,
-# with value, margin and who sold it. Kept out of the dashboard counts, which are
-# about leads.
+# One row per order won, with value, margin and who sold it. Created automatically
+# when an opportunity reaches Closed Won (opportunity.yaml onStage), or by hand.
+# Kept out of the dashboard counts, which are about leads.
 
 key: order
 version: 1
@@ -21,14 +21,36 @@ fields:
     showInList: true
     searchable: true
 
+  - name: account
+    label: Account
+    type: lookup
+    lookupEntity: account
+    lookupDisplayField: full_name
+    required: false
+    showInList: true
+
+  - name: opportunity
+    label: Opportunity
+    type: lookup
+    lookupEntity: opportunity
+    lookupDisplayField: full_name
+    required: false
+
   - name: order_date
     label: Order date
     type: date
     required: true
     showInList: true
 
+  - name: currency
+    label: Currency
+    type: select
+    required: false
+    default: INR
+    options: [INR, USD, AED, GBP, EUR, AUD, SGD]
+
   - name: value
-    label: Value (INR)
+    label: Value
     type: currency
     required: true
     validation: { min: 0 }
@@ -46,40 +68,65 @@ fields:
     required: false
     showInList: true
 
-  - name: service
-    label: Service
+  # What they want: a Product or a Service, then which one. The second list
+  # only offers what belongs to the first (optionsBy). Edit these two lists to
+  # change what Visionnex sells; deals and orders use the same lists.
+  - name: offering_type
+    label: Product or service
     type: select
     required: false
-    options:
-      - Audit
-      - Managed Service
-      - Software Development
-      - Turnkey / Products
-      - Cloud Services
-      - Consulting
-      - Seewise
+    options: [product, service]
+    filterable: true
+    showInList: false
+
+  - name: service
+    label: Product / service
+    type: select
+    required: false
+    filterable: true
     showInList: true
+    options:
+      - Billing CRM
+      - Sales CRM
+      - Finance Management Software
+      - "Gym CRM (FitNex)"
+      - "Real Estate CRM (PlotNex)"
+      - Website Development
+      - Digital Marketing
+      - "Meta & Google Ads"
+      - AI Development
+    optionsBy:
+      field: offering_type
+      options:
+        product:
+          - Billing CRM
+          - Sales CRM
+          - Finance Management Software
+          - "Gym CRM (FitNex)"
+          - "Real Estate CRM (PlotNex)"
+        service:
+          - Website Development
+          - Digital Marketing
+          - "Meta & Google Ads"
+          - AI Development
 
   - name: sub_service
     label: Sub service
     type: select
     required: false
     options:
-      - VAPT
-      - Other Audit
-      - ISO Advisory
-      - SOC
-      - Training
-      - TA
-      - FMS
-      - Outsource
-      - RIMS
-      - DS
-      - Product
-      - Project
+      - Product Licence
       - Implementation
-      - Consulting
-      - Cloud
+      - Customisation
+      - Support & AMC
+      - SEO
+      - Social Media Management
+      - Meta Ads
+      - Google Ads
+      - Website Design
+      - E-commerce Website
+      - Website Maintenance
+      - AI Chatbot
       - AI Automation
     showInList: false
 
@@ -100,9 +147,8 @@ fields:
 
   - name: relationship_by
     label: Relationship by
-    type: text
+    type: user
     required: false
-    validation: { maxLength: 64 }
     showInList: false
 
   - name: status
@@ -120,8 +166,8 @@ fields:
     required: false
     validation: { maxLength: 2000 }
 
-  # Order number in the old Flask Pipeline Manager. Lets a migration be re-run safely: a
-  # row whose legacy_id already exists is skipped as a duplicate.
+  # ID in an older system this order was imported from. Lets an import be re-run
+  # safely: a row whose legacy_id already exists is skipped as a duplicate.
   - name: legacy_id
     label: Legacy ID
     type: text
@@ -149,6 +195,29 @@ views:
   calendar:
     dateField: order_date
 
+# A new order raises its draft invoice at once, so it shows on the order and
+# the account as well as under Invoices. Once per order (linkField): moving an
+# order away and back never bills twice. Amount = order value; GST 18% ticked;
+# due in 15 days. Edit the draft, then mark it Sent.
+onStage:
+  active:
+    create:
+      entity: invoice
+      linkField: order
+      map:
+        order: "@self"
+        account: account
+        amount: value
+        gst_applied: "=true"
+        invoice_date: "@today"
+        due_date: "@today+15"
+        owner_id: owner_id|relationship_by
+        status: "=draft"
+        notes: "=Raised automatically from the order. Check the amount, then mark it Sent."
+
+notes:
+  enabled: true
+
 publicForm:
   enabled: false
   writableFields: []
@@ -164,3 +233,17 @@ permissions:
   filters:
     agent:
       - { field: owner_id, operator: "==", value: current_user }
+
+# Stat cards at the top of the list and on the dashboard.
+kpis:
+  - { label: Orders this FY, icon: package, tone: blue, period: this_fy, periodField: order_date, hint: April to March }
+  - { label: Order value this FY, icon: wallet, tone: green, measure: sum, field: value, period: this_fy, periodField: order_date, status: [active] }
+  - { label: Value this month, icon: calendar, tone: violet, measure: sum, field: value, period: this_month, periodField: order_date, status: [active] }
+  - { label: Margin this FY, icon: trending-up, tone: teal, measure: sum, field: margin, period: this_fy, periodField: order_date, status: [active] }
+  - { label: Cancelled, icon: x-circle, tone: red, status: [cancelled] }
+
+# Charts under the stat cards on the list page (active orders only).
+charts:
+  - { kind: monthly, field: value, dateField: order_date, months: 12, title: Order value by month }
+  - { kind: valueBy, field: value, groupBy: service, limit: 10, title: Order value by product / service }
+  - { kind: valueBy, field: value, groupBy: account, limit: 10, title: Top 10 accounts }

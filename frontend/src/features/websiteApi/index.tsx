@@ -123,9 +123,6 @@ export default function WebsiteApiPage() {
     <div className="content">
       <div className="page-head">
         <div>
-          <div style={{ fontSize: 12, marginBottom: 4 }}>
-            <Link className="muted" to="/integrations">← Integrations</Link>
-          </div>
           <h1>Website lead capture</h1>
           <p>
             The client keeps their own site and their own form. It POSTs each submission here
